@@ -6,6 +6,14 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Changed
+- Updated dependencies:
+  - linuxserver/baseimage-alpine from `9c6e385` to `9422d2b`
+  - httpx from 0.28.1 to 0.29.0
+  - uvicorn from 0.54.0 to 0.55.0
+
 ## [1.4.5] - 2026-11-24
 
 ### Security
