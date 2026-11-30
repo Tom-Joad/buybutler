@@ -1,7 +1,7 @@
 # What Buybutler uses directly.
 fastapi==0.165.0
-httpx==0.28.1
-uvicorn==0.54.0
+httpx==0.29.0
+uvicorn==0.55.0
 webauthn==3.0.1
 
 # What those pull in, pinned as well, so every build installs the same
