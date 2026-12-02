@@ -48,9 +48,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Scan dependencies for known vulnerabilities
-        run: |
-          pip install pip-audit
-          pip-audit --progress-spinner off --requirement requirements.txt
+        run: pip-audit --progress-spinner off --requirement requirements.txt
 
       - name: Scan the browser libraries for known vulnerabilities
         run: npm audit --audit-level=high
