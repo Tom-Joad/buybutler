@@ -6,6 +6,15 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Changed
+- Updated dependencies:
+  - cryptography from 50.0.2 to 51.0.0
+  - pyopenssl from 26.4.0 to 26.5.1
+  - opentelemetry-api from 1.45.2 to 1.45.3
+  - zxing-wasm from 3.1.7 to 3.1.8
+
 ## [1.4.7] - 2026-12-01
 
 ### Security
