@@ -195,6 +195,113 @@ def test_password_change_is_throttled(logged_in):
     assert r.status_code == 429
 
 
+def old_hash(monkeypatch, password: str) -> str:
+    """A hash with the parameters used until 2026-12 (n=2**14)."""
+    with monkeypatch.context() as m:
+        m.setattr(auth, "_N", 2**14)
+        return auth.hash_password(password)
+
+
+def stored_hash(settings, value: str | None = None) -> str:
+    with db.session(settings.database) as conn:
+        if value is not None:
+            conn.execute("UPDATE users SET password_hash = ? WHERE username = 'tj'", (value,))
+        return conn.execute("SELECT password_hash FROM users WHERE username = 'tj'").fetchone()[0]
+
+
+def test_old_hash_logs_in_and_is_made_again(client, settings, monkeypatch):
+    old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    assert old.startswith("scrypt$16384$8$1$")
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+    new = stored_hash(settings)
+    assert new.startswith("scrypt$131072$8$1$")
+    # The new hash works, and a login with current parameters leaves it alone.
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+    assert stored_hash(settings) == new
+
+
+def test_old_hash_refuses_a_wrong_password_and_still_locks(client, settings, monkeypatch):
+    old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    dummy = []
+    real_dummy = auth._verify_dummy
+    monkeypatch.setattr(auth, "_verify_dummy", lambda password: dummy.append(1) or real_dummy(password))
+    for _ in range(5):
+        r = client.post("/api/session", json={"username": "tj", "password": "wrong password"}, headers=H)
+        assert r.status_code == 401
+    # Each wrong password also cost a hash at the current parameters, as for an unknown name.
+    assert len(dummy) == 5
+    r = client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H)
+    assert r.status_code == 429
+    assert stored_hash(settings) == old
+
+
+class SlotsTaken:
+    """Holds every hashing slot, as a flood of parallel logins would."""
+
+    def __enter__(self):
+        self.taken = 0
+        while auth._HASH_SLOTS.acquire(blocking=False):
+            self.taken += 1
+        return self
+
+    def __exit__(self, *exc):
+        for _ in range(self.taken):
+            auth._HASH_SLOTS.release()
+
+
+def test_busy_hashing_refuses_without_locking_the_account(client):
+    with SlotsTaken():
+        for _ in range(6):
+            r = client.post("/api/session", json={"username": "tj", "password": "wrong password"}, headers=H)
+            assert r.status_code == 429 and r.headers["retry-after"] == "1"
+    # Nothing was checked, so nothing counts towards the lockout.
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+
+
+def test_busy_hashing_in_a_password_check_does_not_count(logged_in):
+    with SlotsTaken():
+        for _ in range(6):
+            r = logged_in.post("/api/session/password", json={"current": PASSWORD, "new": "x" * 12}, headers=H)
+            assert r.status_code == 429 and r.headers["retry-after"] == "1"
+    r = logged_in.post("/api/session/password", json={"current": PASSWORD, "new": "x" * 12}, headers=H)
+    assert r.status_code == 204
+
+
+class CountingSlots:
+    def __init__(self, slots):
+        self.slots, self.acquired = slots, 0
+
+    def acquire(self, blocking=True):
+        self.acquired += 1
+        return self.slots.acquire(blocking=blocking)
+
+    def release(self):
+        self.slots.release()
+
+
+def test_a_password_check_takes_one_slot_for_all_its_hashes(client, settings, monkeypatch):
+    # A wrong password against an old hash runs two hashes (its own and the
+    # dummy). If the second could be refused as busy, the attempt would be
+    # taken back although the password was checked.
+    stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    slots = CountingSlots(auth._HASH_SLOTS)
+    monkeypatch.setattr(auth, "_HASH_SLOTS", slots)
+    assert client.post("/api/session", json={"username": "tj", "password": "wrong password"},
+                       headers=H).status_code == 401
+    assert slots.acquired == 1
+
+
+def test_login_counts_when_the_rehash_fails(client, settings, monkeypatch):
+    old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+
+    def out_of_memory(password):
+        raise ValueError("memory limit exceeded")  # how scrypt reports it
+
+    monkeypatch.setattr(auth, "hash_password", out_of_memory)
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+    assert stored_hash(settings) == old
+
+
 def test_used_session_renews_the_cookie(logged_in, settings):
     assert "set-cookie" not in logged_in.get("/api/session").headers
     with db.session(settings.database) as conn:

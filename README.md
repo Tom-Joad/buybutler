@@ -425,6 +425,15 @@ doesn't.
   with a passkey. Passwords are stored as scrypt hashes, login sessions and
   recovery codes as SHA-256; the cookie is `HttpOnly`, `SameSite=Lax` and
   `Secure` behind HTTPS.
+- A password check takes 128 MiB of memory and about 0.5 s (measured in
+  the container on a 4-core desktop CPU from 2017; a small NAS takes
+  longer). Buybutler checks
+  one password at a time, so parallel logins wait rather than add up; with
+  four password checks under way (one hashing, three waiting), a further
+  one gets `429` with `Retry-After: 1`. Such a refusal doesn't count towards
+  the lockout.
+  Passwords stored by older versions keep working and are hashed again
+  with the current cost at the next login.
 - The authenticator app's secret is stored as it is in the database: an app
   has to compute the same codes, so it can't be hashed, and a key inside
   the same container would add little. Protect `/config` and its backups

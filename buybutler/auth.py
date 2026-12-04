@@ -10,18 +10,34 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from . import db
 
-# scrypt cost: about 50 ms and 16 MB per hash on a small server.
-_N, _R, _P = 2**14, 8, 1
-_MAXMEM = 64 * 1024 * 1024
+log = logging.getLogger("buybutler")
+
+# scrypt cost as OWASP recommends: 128 MiB and about 0.5 s per hash. Python's
+# default memory limit (32 MiB) refuses that, so allow 256 MiB. Hashes made
+# with weaker parameters (n=2**14 until 2026-12) keep working and are made
+# again with these at the next successful login.
+_N, _R, _P = 2**17, 8, 1
+_MAXMEM = 256 * 1024 * 1024
+# One hash at a time, so parallel login attempts can't take 128 MiB each, and
+# only four password checks at once (one hashing, three waiting), so a flood
+# of logins can't hold every worker thread of the server.
+_HASH_LOCK = threading.Lock()
+_HASH_SLOTS = threading.BoundedSemaphore(4)
+# Whether this thread holds a slot already: one password check keeps its
+# slot for all of its hashes, so it can't be refused halfway.
+_SLOT_HELD = threading.local()
 
 MIN_PASSWORD_LENGTH = 10
 USERNAME_MAX = 64
@@ -30,9 +46,6 @@ USERNAME_MAX = 64
 # language is one of these, or "" for the browser's own.
 LANGUAGES = ("de", "en", "es", "fr", "it", "nl", "pl", "pt", "tr")
 
-# A hash of a random password, checked when the user name is unknown, so a
-# wrong name takes as long as a wrong password.
-_DUMMY_HASH: str | None = None
 
 
 @dataclass(frozen=True)
@@ -47,13 +60,42 @@ class AuthError(ValueError):
     """A user name or password that can't be used."""
 
 
+class Busy(Exception):
+    """Too many passwords waiting to be hashed; try again in a moment."""
+
+
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+# A hash at the current cost that matches no password, checked when the user
+# name is unknown, so a wrong name takes as long as a wrong password.
+_DUMMY_HASH = f"scrypt${_N}${_R}${_P}${_b64(secrets.token_bytes(16))}${_b64(secrets.token_bytes(32))}"
+
+
+@contextmanager
+def _hash_slot() -> Iterator[None]:
+    if getattr(_SLOT_HELD, "held", False):
+        yield
+        return
+    if not _HASH_SLOTS.acquire(blocking=False):
+        raise Busy
+    _SLOT_HELD.held = True
+    try:
+        yield
+    finally:
+        _SLOT_HELD.held = False
+        _HASH_SLOTS.release()
+
+
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
+    with _hash_slot(), _HASH_LOCK:
+        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P, maxmem=_MAXMEM, dklen=32)
+    digest = _scrypt(password, salt, _N, _R, _P, 32)
     return f"scrypt${_N}${_R}${_P}${_b64(salt)}${_b64(digest)}"
 
 
@@ -63,18 +105,19 @@ def verify_password(password: str, stored: str) -> bool:
         if scheme != "scrypt":
             return False
         expected = base64.b64decode(digest)
-        actual = hashlib.scrypt(
-            password.encode(),
-            salt=base64.b64decode(salt),
-            n=int(n),
-            r=int(r),
-            p=int(p),
-            maxmem=_MAXMEM,
-            dklen=len(expected),
-        )
+        actual = _scrypt(password, base64.b64decode(salt), int(n), int(r), int(p), len(expected))
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(actual, expected)
+
+
+def _weaker(stored: str) -> bool:
+    """Whether a hash was made with weaker parameters than the current ones."""
+    try:
+        _, n, r, p, _, _ = stored.split("$")
+        return int(n) < _N or int(r) < _R or int(p) < _P
+    except ValueError:
+        return False
 
 
 def check_username(username: str) -> str:
@@ -141,19 +184,47 @@ def set_password(conn: sqlite3.Connection, user_id: int, password: str) -> None:
     conn.execute("DELETE FROM api_tokens WHERE user_id = ?", (user_id,))
 
 
-def authenticate(conn: sqlite3.Connection, username: str, password: str) -> User | None:
-    global _DUMMY_HASH
+def _verify_dummy(password: str) -> None:
+    verify_password(password, _DUMMY_HASH)
+
+
+def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool = False) -> User | None:
+    """The user, if the password is right. With `rehash` (the login), a hash
+    with weaker parameters is stored again with the current ones. Raises
+    Busy when too many passwords wait to be hashed: nothing was checked."""
+    with _hash_slot():
+        return _authenticate(conn, username, password, rehash)
+
+
+def _authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool) -> User | None:
     row = conn.execute(
         "SELECT id, username, role, language, password_hash FROM users WHERE username = ?",
         (username.strip(),),
     ).fetchone()
     if row is None:
-        if _DUMMY_HASH is None:
-            _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
-        verify_password(password, _DUMMY_HASH)
+        _verify_dummy(password)
         return None
+    weaker = _weaker(row["password_hash"])
     if not verify_password(password, row["password_hash"]):
+        if weaker:
+            # A weaker hash is checked faster: without this, the time of a
+            # wrong password would tell such a user's name from an unknown one.
+            _verify_dummy(password)
         return None
+    if rehash and weaker:
+        # The password is known now: store it again with the current
+        # parameters, unless it was changed in the meantime.
+        try:
+            new_hash = hash_password(password)
+        except (MemoryError, ValueError):
+            # Out of memory (scrypt reports it as ValueError): the login
+            # still counts, the next one tries again.
+            log.warning("password_rehash_failed", extra={"user_id": row["id"]})
+        else:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                (new_hash, row["id"], row["password_hash"]),
+            )
     return User(row["id"], row["username"], row["role"], row["language"])
 
 
