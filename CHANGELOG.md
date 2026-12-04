@@ -13,7 +13,9 @@ Before 1.0.0, a minor version could need action; its entry says so.
   about 0.5 s per password in the container on a 4-core desktop CPU from
   2017; a small NAS takes longer). Existing passwords keep working and are hashed again with
   the new cost at the next successful login. Buybutler hashes one password
-  at a time, so parallel logins can't exhaust the memory.
+  at a time, so parallel logins can't exhaust the memory; with four waiting,
+  a further request gets `429` with `Retry-After: 1`, which doesn't count
+  towards the lockout.
 
 ### Changed
 - `latest` is published only with a release: a manual image build on `main`

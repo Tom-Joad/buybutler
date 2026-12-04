@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import sqlite3
 import threading
@@ -19,14 +20,19 @@ from datetime import datetime, timedelta, timezone
 
 from . import db
 
+log = logging.getLogger("buybutler")
+
 # scrypt cost as OWASP recommends: 128 MiB and about 0.5 s per hash. Python's
 # default memory limit (32 MiB) refuses that, so allow 256 MiB. Hashes made
 # with weaker parameters (n=2**14 until 2026-12) keep working and are made
 # again with these at the next successful login.
 _N, _R, _P = 2**17, 8, 1
 _MAXMEM = 256 * 1024 * 1024
-# One hash at a time: parallel login attempts must not take 128 MiB each.
+# One hash at a time, so parallel login attempts can't take 128 MiB each, and
+# only a few requests wait for their turn, so a flood of logins can't hold
+# every worker thread of the server.
 _HASH_LOCK = threading.Lock()
+_HASH_SLOTS = threading.BoundedSemaphore(4)
 
 MIN_PASSWORD_LENGTH = 10
 USERNAME_MAX = 64
@@ -35,9 +41,6 @@ USERNAME_MAX = 64
 # language is one of these, or "" for the browser's own.
 LANGUAGES = ("de", "en", "es", "fr", "it", "nl", "pl", "pt", "tr")
 
-# A hash of a random password, checked when the user name is unknown, so a
-# wrong name takes as long as a wrong password.
-_DUMMY_HASH: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,13 +55,27 @@ class AuthError(ValueError):
     """A user name or password that can't be used."""
 
 
+class Busy(Exception):
+    """Too many passwords waiting to be hashed; try again in a moment."""
+
+
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+# A hash at the current cost that matches no password, checked when the user
+# name is unknown, so a wrong name takes as long as a wrong password.
+_DUMMY_HASH = f"scrypt${_N}${_R}${_P}${_b64(secrets.token_bytes(16))}${_b64(secrets.token_bytes(32))}"
+
+
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
-    with _HASH_LOCK:
-        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+    if not _HASH_SLOTS.acquire(blocking=False):
+        raise Busy
+    try:
+        with _HASH_LOCK:
+            return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+    finally:
+        _HASH_SLOTS.release()
 
 
 def hash_password(password: str) -> str:
@@ -153,15 +170,13 @@ def set_password(conn: sqlite3.Connection, user_id: int, password: str) -> None:
 
 
 def _verify_dummy(password: str) -> None:
-    global _DUMMY_HASH
-    if _DUMMY_HASH is None:
-        _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
     verify_password(password, _DUMMY_HASH)
 
 
 def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool = False) -> User | None:
     """The user, if the password is right. With `rehash` (the login), a hash
-    with weaker parameters is stored again with the current ones."""
+    with weaker parameters is stored again with the current ones. Raises
+    Busy when too many passwords wait to be hashed: nothing was checked."""
     row = conn.execute(
         "SELECT id, username, role, language, password_hash FROM users WHERE username = ?",
         (username.strip(),),
@@ -179,10 +194,16 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash:
     if rehash and weaker:
         # The password is known now: store it again with the current
         # parameters, unless it was changed in the meantime.
-        conn.execute(
-            "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
-            (hash_password(password), row["id"], row["password_hash"]),
-        )
+        try:
+            new_hash = hash_password(password)
+        except (MemoryError, Busy):
+            # The login still counts; the next one tries again.
+            log.warning("password_rehash_failed", extra={"user_id": row["id"]})
+        else:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                (new_hash, row["id"], row["password_hash"]),
+            )
     return User(row["id"], row["username"], row["role"], row["language"])
 
 

@@ -757,6 +757,12 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
+    @app.exception_handler(auth.Busy)
+    async def hashing_busy(_: Request, exc: auth.Busy) -> JSONResponse:
+        log.warning("password_hashing_busy")
+        return JSONResponse({"detail": "too many logins at the same time, try again later"}, status_code=429,
+                            headers={"Retry-After": "1"})
+
     def conn_dep() -> Iterator[sqlite3.Connection]:
         with db.session(settings.database) as conn:
             yield conn
@@ -831,6 +837,15 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         conn.execute("SELECT 1").fetchone()
         return {"status": "ok", "version": __version__}
 
+    def check_password(conn: sqlite3.Connection, username: str, password: str, client: str, attempt: float,
+                       rehash: bool = False) -> auth.User | None:
+        try:
+            return auth.authenticate(conn, username, password, rehash=rehash)
+        except auth.Busy:
+            # Not checked at all: a busy server must not count towards a lockout.
+            throttle.succeeded(username, client, attempt)
+            raise
+
     @app.post("/api/session")
     def login(body: Login, request: Request, response: Response, conn: Conn) -> dict:
         client = client_of(request)
@@ -838,7 +853,7 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         if attempt is None:
             log.warning("login_throttled", extra={"client": client})
             raise HTTPException(429, "too many failed logins, try again later", headers={"Retry-After": str(wait)})
-        user = auth.authenticate(conn, body.username, body.password, rehash=True)
+        user = check_password(conn, body.username, body.password, client, attempt, rehash=True)
         if user is None:
             log.warning("login_failed", extra={"client": client})
             raise HTTPException(401, "wrong user name or password")
@@ -978,7 +993,7 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         wait, attempt = throttle.begin(user.username, client)
         if attempt is None:
             raise HTTPException(429, "too many wrong passwords, try again later", headers={"Retry-After": str(wait)})
-        if auth.authenticate(conn, user.username, password) is None:
+        if check_password(conn, user.username, password, client, attempt) is None:
             log.warning("password_check_failed", extra={"user_id": user.id})
             raise HTTPException(400, "the current password is wrong")
         throttle.succeeded(user.username, client, attempt)

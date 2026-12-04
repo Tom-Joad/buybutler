@@ -235,6 +235,49 @@ def test_old_hash_refuses_a_wrong_password_and_still_locks(client, settings, mon
     assert stored_hash(settings) == old
 
 
+class SlotsTaken:
+    """Holds every hashing slot, as a flood of parallel logins would."""
+
+    def __enter__(self):
+        self.taken = 0
+        while auth._HASH_SLOTS.acquire(blocking=False):
+            self.taken += 1
+        return self
+
+    def __exit__(self, *exc):
+        for _ in range(self.taken):
+            auth._HASH_SLOTS.release()
+
+
+def test_busy_hashing_refuses_without_locking_the_account(client):
+    with SlotsTaken():
+        for _ in range(6):
+            r = client.post("/api/session", json={"username": "tj", "password": "wrong password"}, headers=H)
+            assert r.status_code == 429 and r.headers["retry-after"] == "1"
+    # Nothing was checked, so nothing counts towards the lockout.
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+
+
+def test_busy_hashing_in_a_password_check_does_not_count(logged_in):
+    with SlotsTaken():
+        for _ in range(6):
+            r = logged_in.post("/api/session/password", json={"current": PASSWORD, "new": "x" * 12}, headers=H)
+            assert r.status_code == 429 and r.headers["retry-after"] == "1"
+    r = logged_in.post("/api/session/password", json={"current": PASSWORD, "new": "x" * 12}, headers=H)
+    assert r.status_code == 204
+
+
+def test_login_counts_when_the_rehash_fails(client, settings, monkeypatch):
+    old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+
+    def busy(password):
+        raise auth.Busy
+
+    monkeypatch.setattr(auth, "hash_password", busy)
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+    assert stored_hash(settings) == old
+
+
 def test_used_session_renews_the_cookie(logged_in, settings):
     assert "set-cookie" not in logged_in.get("/api/session").headers
     with db.session(settings.database) as conn:

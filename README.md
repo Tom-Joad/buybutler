@@ -428,7 +428,9 @@ doesn't.
 - A password check takes 128 MiB of memory and about 0.5 s (measured in
   the container on a 4-core desktop CPU from 2017; a small NAS takes
   longer). Buybutler checks
-  one password at a time, so parallel logins wait rather than add up.
+  one password at a time, so parallel logins wait rather than add up; with
+  four waiting, a further login gets `429` with `Retry-After: 1`. Such a
+  refusal doesn't count towards the lockout.
   Passwords stored by older versions keep working and are hashed again
   with the current cost at the next login.
 - The authenticator app's secret is stored as it is in the database: an app
