@@ -149,20 +149,30 @@ def set_password(conn: sqlite3.Connection, user_id: int, password: str) -> None:
     conn.execute("DELETE FROM api_tokens WHERE user_id = ?", (user_id,))
 
 
-def authenticate(conn: sqlite3.Connection, username: str, password: str) -> User | None:
+def _verify_dummy(password: str) -> None:
     global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+    verify_password(password, _DUMMY_HASH)
+
+
+def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool = True) -> User | None:
+    """The user, if the password is right. With `rehash`, a hash with weaker
+    parameters is stored again with the current ones (a write)."""
     row = conn.execute(
         "SELECT id, username, role, language, password_hash FROM users WHERE username = ?",
         (username.strip(),),
     ).fetchone()
     if row is None:
-        if _DUMMY_HASH is None:
-            _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
-        verify_password(password, _DUMMY_HASH)
+        _verify_dummy(password)
         return None
     if not verify_password(password, row["password_hash"]):
+        if _weaker(row["password_hash"]):
+            # A weaker hash is checked faster: without this, the time of a
+            # wrong password would tell such a user's name from an unknown one.
+            _verify_dummy(password)
         return None
-    if _weaker(row["password_hash"]):
+    if rehash and _weaker(row["password_hash"]):
         # The password is known now: store it again with the current
         # parameters, unless it was changed in the meantime.
         conn.execute(

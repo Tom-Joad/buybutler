@@ -222,9 +222,14 @@ def test_old_hash_logs_in_and_is_made_again(client, settings, monkeypatch):
 
 def test_old_hash_refuses_a_wrong_password_and_still_locks(client, settings, monkeypatch):
     old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    dummy = []
+    real_dummy = auth._verify_dummy
+    monkeypatch.setattr(auth, "_verify_dummy", lambda password: dummy.append(1) or real_dummy(password))
     for _ in range(5):
         r = client.post("/api/session", json={"username": "tj", "password": "wrong password"}, headers=H)
         assert r.status_code == 401
+    # Each wrong password also cost a hash at the current parameters, as for an unknown name.
+    assert len(dummy) == 5
     r = client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H)
     assert r.status_code == 429
     assert stored_hash(settings) == old
