@@ -18,6 +18,8 @@ Before 1.0.0, a minor version could need action; its entry says so.
   which doesn't count towards the lockout.
 
 ### Changed
+- The container image no longer lets pip check for a newer pip version during
+  the build (no update ping).
 - `latest` is published only with a release: a manual image build on `main`
   no longer moves it.
 - The interface's design tokens follow the current design system (no visible
