@@ -80,9 +80,12 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def _weaker(stored: str) -> bool:
-    """Whether a valid hash was made with weaker parameters than the current ones."""
-    _, n, r, p, _, _ = stored.split("$")
-    return int(n) < _N or int(r) < _R or int(p) < _P
+    """Whether a hash was made with weaker parameters than the current ones."""
+    try:
+        _, n, r, p, _, _ = stored.split("$")
+        return int(n) < _N or int(r) < _R or int(p) < _P
+    except ValueError:
+        return False
 
 
 def check_username(username: str) -> str:
@@ -156,9 +159,9 @@ def _verify_dummy(password: str) -> None:
     verify_password(password, _DUMMY_HASH)
 
 
-def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool = True) -> User | None:
-    """The user, if the password is right. With `rehash`, a hash with weaker
-    parameters is stored again with the current ones (a write)."""
+def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool = False) -> User | None:
+    """The user, if the password is right. With `rehash` (the login), a hash
+    with weaker parameters is stored again with the current ones."""
     row = conn.execute(
         "SELECT id, username, role, language, password_hash FROM users WHERE username = ?",
         (username.strip(),),
@@ -166,13 +169,14 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash:
     if row is None:
         _verify_dummy(password)
         return None
+    weaker = _weaker(row["password_hash"])
     if not verify_password(password, row["password_hash"]):
-        if _weaker(row["password_hash"]):
+        if weaker:
             # A weaker hash is checked faster: without this, the time of a
             # wrong password would tell such a user's name from an unknown one.
             _verify_dummy(password)
         return None
-    if rehash and _weaker(row["password_hash"]):
+    if rehash and weaker:
         # The password is known now: store it again with the current
         # parameters, unless it was changed in the meantime.
         conn.execute(

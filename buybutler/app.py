@@ -838,7 +838,7 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         if attempt is None:
             log.warning("login_throttled", extra={"client": client})
             raise HTTPException(429, "too many failed logins, try again later", headers={"Retry-After": str(wait)})
-        user = auth.authenticate(conn, body.username, body.password)
+        user = auth.authenticate(conn, body.username, body.password, rehash=True)
         if user is None:
             log.warning("login_failed", extra={"client": client})
             raise HTTPException(401, "wrong user name or password")
@@ -978,9 +978,7 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         wait, attempt = throttle.begin(user.username, client)
         if attempt is None:
             raise HTTPException(429, "too many wrong passwords, try again later", headers={"Retry-After": str(wait)})
-        # No rehash here: some callers hash a new password next, which must
-        # not wait with a write transaction open. The next login upgrades it.
-        if auth.authenticate(conn, user.username, password, rehash=False) is None:
+        if auth.authenticate(conn, user.username, password) is None:
             log.warning("password_check_failed", extra={"user_id": user.id})
             raise HTTPException(400, "the current password is wrong")
         throttle.succeeded(user.username, client, attempt)
