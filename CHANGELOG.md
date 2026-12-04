@@ -6,6 +6,22 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Security
+- Passwords are hashed with a higher scrypt cost (n=2^17, r=8, p=1: 128 MiB,
+  about 0.5 s per password in the container on a 4-core desktop CPU from
+  2017; a small NAS takes longer). Existing passwords keep working and are hashed again with
+  the new cost at the next successful login. Buybutler hashes one password
+  at a time, so parallel logins can't exhaust the memory.
+
+### Changed
+- `latest` is published only with a release: a manual image build on `main`
+  no longer moves it.
+- The interface's design tokens follow the current design system (no visible
+  change).
+- `.env.example` lists `BUYBUTLER_PORT`.
+
 ## [1.4.8] - 2026-12-03
 
 ### Changed
@@ -527,6 +543,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[Unreleased]: https://github.com/Tom-Joad/buybutler/compare/v1.4.8...HEAD
 [1.4.8]: https://github.com/Tom-Joad/buybutler/compare/v1.4.7...v1.4.8
 [1.4.7]: https://github.com/Tom-Joad/buybutler/compare/v1.4.6...v1.4.7
 [1.4.6]: https://github.com/Tom-Joad/buybutler/compare/v1.4.5...v1.4.6

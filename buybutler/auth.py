@@ -19,9 +19,14 @@ from datetime import datetime, timedelta, timezone
 
 from . import db
 
-# scrypt cost: about 50 ms and 16 MB per hash on a small server.
-_N, _R, _P = 2**14, 8, 1
-_MAXMEM = 64 * 1024 * 1024
+# scrypt cost as OWASP recommends: 128 MiB and about 0.5 s per hash. Python's
+# default memory limit (32 MiB) refuses that, so allow 256 MiB. Hashes made
+# with weaker parameters (n=2**14 until 2026-12) keep working and are made
+# again with these at the next successful login.
+_N, _R, _P = 2**17, 8, 1
+_MAXMEM = 256 * 1024 * 1024
+# One hash at a time: parallel login attempts must not take 128 MiB each.
+_HASH_LOCK = threading.Lock()
 
 MIN_PASSWORD_LENGTH = 10
 USERNAME_MAX = 64
@@ -51,9 +56,14 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
+    with _HASH_LOCK:
+        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P, maxmem=_MAXMEM, dklen=32)
+    digest = _scrypt(password, salt, _N, _R, _P, 32)
     return f"scrypt${_N}${_R}${_P}${_b64(salt)}${_b64(digest)}"
 
 
@@ -63,18 +73,16 @@ def verify_password(password: str, stored: str) -> bool:
         if scheme != "scrypt":
             return False
         expected = base64.b64decode(digest)
-        actual = hashlib.scrypt(
-            password.encode(),
-            salt=base64.b64decode(salt),
-            n=int(n),
-            r=int(r),
-            p=int(p),
-            maxmem=_MAXMEM,
-            dklen=len(expected),
-        )
+        actual = _scrypt(password, base64.b64decode(salt), int(n), int(r), int(p), len(expected))
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(actual, expected)
+
+
+def _weaker(stored: str) -> bool:
+    """Whether a valid hash was made with weaker parameters than the current ones."""
+    _, n, r, p, _, _ = stored.split("$")
+    return int(n) < _N or int(r) < _R or int(p) < _P
 
 
 def check_username(username: str) -> str:
@@ -154,6 +162,13 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str) -> User
         return None
     if not verify_password(password, row["password_hash"]):
         return None
+    if _weaker(row["password_hash"]):
+        # The password is known now: store it again with the current
+        # parameters, unless it was changed in the meantime.
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+            (hash_password(password), row["id"], row["password_hash"]),
+        )
     return User(row["id"], row["username"], row["role"], row["language"])
 
 

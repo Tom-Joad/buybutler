@@ -195,6 +195,41 @@ def test_password_change_is_throttled(logged_in):
     assert r.status_code == 429
 
 
+def old_hash(monkeypatch, password: str) -> str:
+    """A hash with the parameters used until 2026-12 (n=2**14)."""
+    with monkeypatch.context() as m:
+        m.setattr(auth, "_N", 2**14)
+        return auth.hash_password(password)
+
+
+def stored_hash(settings, value: str | None = None) -> str:
+    with db.session(settings.database) as conn:
+        if value is not None:
+            conn.execute("UPDATE users SET password_hash = ? WHERE username = 'tj'", (value,))
+        return conn.execute("SELECT password_hash FROM users WHERE username = 'tj'").fetchone()[0]
+
+
+def test_old_hash_logs_in_and_is_made_again(client, settings, monkeypatch):
+    old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    assert old.startswith("scrypt$16384$8$1$")
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+    new = stored_hash(settings)
+    assert new.startswith("scrypt$131072$8$1$")
+    # The new hash works, and a login with current parameters leaves it alone.
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+    assert stored_hash(settings) == new
+
+
+def test_old_hash_refuses_a_wrong_password_and_still_locks(client, settings, monkeypatch):
+    old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    for _ in range(5):
+        r = client.post("/api/session", json={"username": "tj", "password": "wrong password"}, headers=H)
+        assert r.status_code == 401
+    r = client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H)
+    assert r.status_code == 429
+    assert stored_hash(settings) == old
+
+
 def test_used_session_renews_the_cookie(logged_in, settings):
     assert "set-cookie" not in logged_in.get("/api/session").headers
     with db.session(settings.database) as conn:
