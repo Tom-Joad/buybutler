@@ -267,13 +267,37 @@ def test_busy_hashing_in_a_password_check_does_not_count(logged_in):
     assert r.status_code == 204
 
 
+class CountingSlots:
+    def __init__(self, slots):
+        self.slots, self.acquired = slots, 0
+
+    def acquire(self, blocking=True):
+        self.acquired += 1
+        return self.slots.acquire(blocking=blocking)
+
+    def release(self):
+        self.slots.release()
+
+
+def test_a_password_check_takes_one_slot_for_all_its_hashes(client, settings, monkeypatch):
+    # A wrong password against an old hash runs two hashes (its own and the
+    # dummy). If the second could be refused as busy, the attempt would be
+    # taken back although the password was checked.
+    stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    slots = CountingSlots(auth._HASH_SLOTS)
+    monkeypatch.setattr(auth, "_HASH_SLOTS", slots)
+    assert client.post("/api/session", json={"username": "tj", "password": "wrong password"},
+                       headers=H).status_code == 401
+    assert slots.acquired == 1
+
+
 def test_login_counts_when_the_rehash_fails(client, settings, monkeypatch):
     old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
 
-    def busy(password):
-        raise auth.Busy
+    def out_of_memory(password):
+        raise ValueError("memory limit exceeded")  # how scrypt reports it
 
-    monkeypatch.setattr(auth, "hash_password", busy)
+    monkeypatch.setattr(auth, "hash_password", out_of_memory)
     assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
     assert stored_hash(settings) == old
 

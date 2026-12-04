@@ -15,6 +15,8 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -29,10 +31,13 @@ log = logging.getLogger("buybutler")
 _N, _R, _P = 2**17, 8, 1
 _MAXMEM = 256 * 1024 * 1024
 # One hash at a time, so parallel login attempts can't take 128 MiB each, and
-# only a few requests wait for their turn, so a flood of logins can't hold
-# every worker thread of the server.
+# only four password checks at once (one hashing, three waiting), so a flood
+# of logins can't hold every worker thread of the server.
 _HASH_LOCK = threading.Lock()
 _HASH_SLOTS = threading.BoundedSemaphore(4)
+# Whether this thread holds a slot already: one password check keeps its
+# slot for all of its hashes, so it can't be refused halfway.
+_SLOT_HELD = threading.local()
 
 MIN_PASSWORD_LENGTH = 10
 USERNAME_MAX = 64
@@ -68,14 +73,24 @@ def _b64(data: bytes) -> str:
 _DUMMY_HASH = f"scrypt${_N}${_R}${_P}${_b64(secrets.token_bytes(16))}${_b64(secrets.token_bytes(32))}"
 
 
-def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
+@contextmanager
+def _hash_slot() -> Iterator[None]:
+    if getattr(_SLOT_HELD, "held", False):
+        yield
+        return
     if not _HASH_SLOTS.acquire(blocking=False):
         raise Busy
+    _SLOT_HELD.held = True
     try:
-        with _HASH_LOCK:
-            return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+        yield
     finally:
+        _SLOT_HELD.held = False
         _HASH_SLOTS.release()
+
+
+def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
+    with _hash_slot(), _HASH_LOCK:
+        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
 
 
 def hash_password(password: str) -> str:
@@ -177,6 +192,11 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash:
     """The user, if the password is right. With `rehash` (the login), a hash
     with weaker parameters is stored again with the current ones. Raises
     Busy when too many passwords wait to be hashed: nothing was checked."""
+    with _hash_slot():
+        return _authenticate(conn, username, password, rehash)
+
+
+def _authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool) -> User | None:
     row = conn.execute(
         "SELECT id, username, role, language, password_hash FROM users WHERE username = ?",
         (username.strip(),),
@@ -196,8 +216,9 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash:
         # parameters, unless it was changed in the meantime.
         try:
             new_hash = hash_password(password)
-        except (MemoryError, Busy):
-            # The login still counts; the next one tries again.
+        except (MemoryError, ValueError):
+            # Out of memory (scrypt reports it as ValueError): the login
+            # still counts, the next one tries again.
             log.warning("password_rehash_failed", extra={"user_id": row["id"]})
         else:
             conn.execute(
