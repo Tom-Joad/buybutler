@@ -6,6 +6,11 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Docs
+- Plainer wording in the README intro.
+
 ## [1.4.9] - 2026-12-04
 
 ### Security
