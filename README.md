@@ -19,15 +19,16 @@ lowest and highest regular price.
 
 Every entry keeps the time it was made and last changed.
 
-A shared shopping list per list: tap or scan products together (or type
-anything else), tick them off in the shop, in the order you walk through it.
+Each list has a shopping list its members share: tap or scan products onto
+it together (or type anything else), then tick them off in the shop in the
+order you walk through it.
 
-Optional two-factor login per user: a code from an authenticator app, or a
-passkey (fingerprint or face unlock on the phone, no password typed in the
-shop), with one-time recovery codes for a lost phone.
+Each user can turn on two-factor login with a code from an authenticator app
+or a passkey (fingerprint or face unlock on the phone, no password typed in
+the shop), and gets one-time recovery codes for a lost phone.
 
-Made for the shop's poor reception: the app itself stays on the phone and
-opens without a connection, and the rated products of the current list are
+Buybutler is made for poor reception in the shop: the app itself stays on
+the phone and opens without a connection, and the rated products of the current list are
 kept on the phone, so a scan shows the verdict at once, with or without
 reception. Requests that get no answer are
 repeated, and new ratings, products and prices that still can't be sent are
