@@ -6,6 +6,12 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [1.4.11] - 2026-12-09
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `sqlite-libs` 3.54.1-r0 (CVE-2026-119373, CVE-2026-119374, CVE-2026-119379)
+
 ## [1.4.10] - 2026-12-06
 
 ### Docs
@@ -552,6 +558,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.4.11]: https://github.com/Tom-Joad/buybutler/compare/v1.4.10...v1.4.11
 [1.4.10]: https://github.com/Tom-Joad/buybutler/compare/v1.4.9...v1.4.10
 [1.4.9]: https://github.com/Tom-Joad/buybutler/compare/v1.4.8...v1.4.9
 [1.4.8]: https://github.com/Tom-Joad/buybutler/compare/v1.4.7...v1.4.8
