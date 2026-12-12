@@ -6,6 +6,16 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [1.4.13] - 2026-12-12
+
+### Changed
+- Updated dependencies:
+  - fastapi from 0.165.0 to 0.165.1
+  - cryptography from 51.0.0 to 51.0.1
+  - idna from 3.20 to 3.21
+  - httpx2 from 2.17.0 to 2.17.1
+  - linuxserver/baseimage-alpine from 3.24 to 3.25
+
 ## [1.4.12] - 2026-12-10
 
 ### Security
@@ -567,6 +577,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.4.13]: https://github.com/Tom-Joad/buybutler/compare/v1.4.12...v1.4.13
 [1.4.12]: https://github.com/Tom-Joad/buybutler/compare/v1.4.11...v1.4.12
 [1.4.11]: https://github.com/Tom-Joad/buybutler/compare/v1.4.10...v1.4.11
 [1.4.10]: https://github.com/Tom-Joad/buybutler/compare/v1.4.9...v1.4.10
