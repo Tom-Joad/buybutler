@@ -6,6 +6,14 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Changed
+- The services are defined in `/etc/s6-overlay/user-bundles.d`, where the
+  linuxserver.io base image on Alpine 3.25 reads them. In the old place
+  (`s6-rc.d/user`) the base image skipped its own list of start-up steps
+  and no longer logged `[ls.io-init] done.`
+
 ## [1.4.13] - 2026-12-12
 
 ### Changed
@@ -577,6 +585,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[Unreleased]: https://github.com/Tom-Joad/buybutler/compare/v1.4.13...HEAD
 [1.4.13]: https://github.com/Tom-Joad/buybutler/compare/v1.4.12...v1.4.13
 [1.4.12]: https://github.com/Tom-Joad/buybutler/compare/v1.4.11...v1.4.12
 [1.4.11]: https://github.com/Tom-Joad/buybutler/compare/v1.4.10...v1.4.11
