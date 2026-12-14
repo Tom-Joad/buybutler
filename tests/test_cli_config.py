@@ -131,6 +131,40 @@ def test_defaults(monkeypatch):
     assert (str(s.export_dir), str(s.trash)) == ("/config/export", "/config/trash")
 
 
+@pytest.mark.parametrize(
+    ("value", "unusable"),
+    [
+        ("*", []),
+        ("172.18.0.2", []),
+        ("172.18.0.2, 10.0.0.0/8,::1,fd00::/8,", []),
+        ("proxy", ["proxy"]),
+        ("172.18.0.2,10.0.0.1/8,172.18.0.300,*", ["10.0.0.1/8", "172.18.0.300", "*"]),
+        ("/run/proxy.sock", ["/run/proxy.sock"]),
+    ],
+)
+def test_unusable_trusted_proxies(value, unusable):
+    assert config.unusable_proxies(value) == unusable
+
+
+@pytest.mark.parametrize(("value", "warned"), [("172.18.0.2,proxy", True), ("172.18.0.2", False)])
+def test_unusable_trusted_proxies_are_a_warning_at_start(data, monkeypatch, caplog, value, warned):
+    import logging
+
+    from buybutler import app, logging_setup
+
+    started = []
+    monkeypatch.setenv("BUYBUTLER_TRUSTED_PROXIES", value)
+    monkeypatch.setattr(logging_setup, "configure", lambda level: None)
+    monkeypatch.setattr("uvicorn.run", lambda *_args, **kw: started.append(kw["forwarded_allow_ips"]))
+    with caplog.at_level(logging.WARNING, logger="buybutler"):
+        app.run()
+    assert started == [value]
+    found = [r for r in caplog.records if r.getMessage() == "trusted_proxies_unusable"]
+    assert len(found) == warned
+    if warned:
+        assert found[0].levelno == logging.WARNING and found[0].entries == ["proxy"]
+
+
 # ---- login throttle --------------------------------------------------------
 
 

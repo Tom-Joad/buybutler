@@ -6,6 +6,20 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Fixed
+- A picture deleted or replaced at the moment it was asked for answered
+  with a server error (500). The picture is now read before the answer
+  starts, so the request gets the picture or "not found" (404).
+
+### Changed
+- At start, a warning (`trusted_proxies_unusable`) names entries of
+  `BUYBUTLER_TRUSTED_PROXIES` that are neither an IP address nor a network,
+  such as a host name or a typo. They never matched, so the proxy's
+  `X-Forwarded-*` headers were ignored without a word. The container still
+  starts with them.
+
 ## [1.4.14] - 2026-12-13
 
 ### Changed
@@ -585,6 +599,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[Unreleased]: https://github.com/Tom-Joad/buybutler/compare/v1.4.14...HEAD
 [1.4.14]: https://github.com/Tom-Joad/buybutler/compare/v1.4.13...v1.4.14
 [1.4.13]: https://github.com/Tom-Joad/buybutler/compare/v1.4.12...v1.4.13
 [1.4.12]: https://github.com/Tom-Joad/buybutler/compare/v1.4.11...v1.4.12

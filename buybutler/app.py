@@ -1990,7 +1990,7 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
     # ---- pictures and interface -------------------------------------------
 
     @app.get("/images/{kind}/{name}")
-    def picture(kind: str, name: str, user: CurrentUser, conn: Conn, response: Response) -> FileResponse:
+    def picture(kind: str, name: str, user: CurrentUser, conn: Conn, response: Response) -> Response:
         target = images.path(settings.images, kind, name)
         if target is None:
             raise HTTPException(404, "not found")
@@ -2005,10 +2005,17 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
                 + " WHERE r.photo = ?",
                 (user.id, name),
             ).fetchone()
-        if owner is None or not target.is_file():
+        if owner is None:
             raise HTTPException(404, "not found")
-        file = FileResponse(target, media_type=images.MEDIA_TYPES[target.suffix[1:]],
-                            headers={"Cache-Control": "private, max-age=31536000, immutable"})
+        # Read here rather than when the response is sent: a picture replaced
+        # or deleted in between would end in a 500 there. Pictures are small
+        # (the browser shrinks photos; uploads are read whole as well).
+        try:
+            data = target.read_bytes()
+        except (FileNotFoundError, IsADirectoryError):
+            raise HTTPException(404, "not found") from None
+        file = Response(data, media_type=images.MEDIA_TYPES[target.suffix[1:]],
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
         # FastAPI doesn't copy headers into a response the handler builds; the
         # renewed session cookie has to be put on it by hand.
         for cookie in response.headers.getlist("set-cookie"):
@@ -2062,6 +2069,13 @@ def run() -> None:
         # counts whatever address they claim.
         log.warning("trusted_proxies_any", extra={
             "hint": "set BUYBUTLER_TRUSTED_PROXIES to the reverse proxy's address",
+        })
+    unusable = config.unusable_proxies(settings.trusted_proxies)
+    if unusable:
+        # Only a warning, so an installation that started before still starts.
+        log.warning("trusted_proxies_unusable", extra={
+            "entries": unusable,
+            "hint": "BUYBUTLER_TRUSTED_PROXIES takes IP addresses and networks such as 172.18.0.0/16",
         })
     uvicorn.run(
         create_app(settings),
