@@ -475,6 +475,36 @@ def test_photo_upload_and_download(logged_in):
     assert got.headers["content-type"] == "image/jpeg"
 
 
+def test_a_picture_gone_before_the_request_is_not_found(logged_in, settings):
+    p = make_product(logged_in)
+    url = logged_in.put(f"/api/products/{p['id']}/image", content=JPEG, headers=H).json()["image"]
+    (settings.images / "products" / url.rsplit("/", 1)[1]).unlink()
+    assert logged_in.get(url).status_code == 404
+
+
+def test_a_picture_deleted_while_answering_is_no_server_error(logged_in, settings, monkeypatch):
+    from buybutler import images
+
+    p = make_product(logged_in)
+    url = logged_in.put(f"/api/products/{p['id']}/image", content=JPEG, headers=H).json()["image"]
+    target = settings.images / "products" / url.rsplit("/", 1)[1]
+
+    class DeletingTypes(dict):
+        """Deletes the picture once the route has checked it, before the answer goes out."""
+
+        def __getitem__(self, key):
+            target.unlink(missing_ok=True)
+            return super().__getitem__(key)
+
+    monkeypatch.setattr(images, "MEDIA_TYPES", DeletingTypes(images.MEDIA_TYPES))
+    no_raise = TestClient(logged_in.app, raise_server_exceptions=False, cookies=logged_in.cookies)
+    got = no_raise.get(url)
+    assert got.status_code == 200 and got.content == JPEG
+    assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert not target.exists()
+    assert no_raise.get(url).status_code == 404
+
+
 def age_session(settings) -> None:
     """Make the next request extend the session."""
     with db.session(settings.database) as conn:

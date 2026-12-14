@@ -115,6 +115,31 @@ class Settings:
         return self.data_dir / "trash"
 
 
+def unusable_proxies(value: str) -> list[str]:
+    """Entries of BUYBUTLER_TRUSTED_PROXIES that never match a client.
+
+    uvicorn keeps an entry that is neither an address nor a network (with
+    host bits unset) as a literal and compares it with the client's address
+    as text. Buybutler listens on TCP only, where that is always an IP
+    address, so such an entry (a typo, a host name, a socket path) never
+    matches. A lone `*` trusts everyone; inside a list it is such a literal.
+    """
+    if value.strip() == "*":
+        return []
+    unusable = []
+    for entry in (part.strip() for part in value.split(",")):
+        if not entry:
+            continue
+        try:
+            if "/" in entry:
+                ipaddress.ip_network(entry)
+            else:
+                ipaddress.ip_address(entry)
+        except ValueError:
+            unusable.append(entry)
+    return unusable
+
+
 def load() -> Settings:
     level = os.environ.get("BUYBUTLER_LOG_LEVEL", "INFO").strip().upper() or "INFO"
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
