@@ -6,7 +6,7 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
-## [Unreleased]
+## [1.4.15] - 2026-12-15
 
 ### Fixed
 - A picture deleted or replaced at the moment it was asked for answered
@@ -599,7 +599,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
-[Unreleased]: https://github.com/Tom-Joad/buybutler/compare/v1.4.14...HEAD
+[1.4.15]: https://github.com/Tom-Joad/buybutler/compare/v1.4.14...v1.4.15
 [1.4.14]: https://github.com/Tom-Joad/buybutler/compare/v1.4.13...v1.4.14
 [1.4.13]: https://github.com/Tom-Joad/buybutler/compare/v1.4.12...v1.4.13
 [1.4.12]: https://github.com/Tom-Joad/buybutler/compare/v1.4.11...v1.4.12
