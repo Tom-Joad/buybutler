@@ -6,6 +6,12 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [1.4.16] - 2026-12-16
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `libcurl` 8.24.0-r0 (CVE-2026-111480, CVE-2026-111481, CVE-2026-111484, CVE-2026-111878, CVE-2026-111950, CVE-2026-111951, CVE-2026-111952, CVE-2026-111954, CVE-2026-124333, CVE-2026-124334, CVE-2026-125700, CVE-2026-125701)
+
 ## [1.4.15] - 2026-12-15
 
 ### Fixed
@@ -599,6 +605,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.4.16]: https://github.com/Tom-Joad/buybutler/compare/v1.4.15...v1.4.16
 [1.4.15]: https://github.com/Tom-Joad/buybutler/compare/v1.4.14...v1.4.15
 [1.4.14]: https://github.com/Tom-Joad/buybutler/compare/v1.4.13...v1.4.14
 [1.4.13]: https://github.com/Tom-Joad/buybutler/compare/v1.4.12...v1.4.13
