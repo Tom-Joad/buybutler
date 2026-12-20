@@ -6,6 +6,19 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [1.4.19] - 2026-12-20
+
+### Changed
+- Updated dependencies:
+  - fastapi from 0.165.1 to 0.167.0
+  - uvicorn from 0.55.0 to 0.56.0
+  - idna from 3.21 to 3.22
+  - opentelemetry-api from 1.45.3 to 1.46.1
+  - httpx2 from 2.17.1 to 2.18.1
+  - playwright from 1.65.3 to 1.66.0
+  - linuxserver/baseimage-alpine from `76d4271` to `75fb495`
+  - zxing-wasm from 3.1.8 to 3.1.9
+
 ## [1.4.18] - 2026-12-18
 
 ### Security
@@ -620,6 +633,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.4.19]: https://github.com/Tom-Joad/buybutler/compare/v1.4.18...v1.4.19
 [1.4.18]: https://github.com/Tom-Joad/buybutler/compare/v1.4.17...v1.4.18
 [1.4.17]: https://github.com/Tom-Joad/buybutler/compare/v1.4.16...v1.4.17
 [1.4.16]: https://github.com/Tom-Joad/buybutler/compare/v1.4.15...v1.4.16
