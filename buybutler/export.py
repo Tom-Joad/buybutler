@@ -182,6 +182,13 @@ class Export:
         # Lists before products, so a deleted list goes as one folder with
         # its products in it.
         gone = conn.execute("SELECT id, kind, record_id FROM export_gone ORDER BY id").fetchall()
+        # When the ID was given again during the last run, the folder moved
+        # away here may be the new record's: it is written once more.
+        with conn:
+            for row in gone:
+                column = "id" if row["kind"] == "product" else "list_id"
+                conn.execute(f"UPDATE products SET exported_rev = 0 WHERE exported_rev <> 0 AND {column} = ?",
+                             (row["record_id"],))
         for row in sorted(gone, key=lambda r: r["kind"] != "list"):
             if row["kind"] == "list":
                 path = list_dirs.pop(row["record_id"], None)

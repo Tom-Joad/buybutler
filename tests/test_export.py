@@ -414,6 +414,39 @@ def test_a_number_given_again_gets_a_fresh_folder(logged_in, settings):
     assert [d.name.rsplit("-", 2)[0] for d in settings.trash.iterdir()] == [f"{old['id']}-old"]
 
 
+@pytest.mark.parametrize("what", ["product", "list"])
+def test_a_number_given_again_during_a_run_keeps_its_files(logged_in, settings, monkeypatch, what):
+    lid = logged_in.post("/api/lists", json={"name": "Old"}, headers=H).json()["id"]
+    h = H | {"X-Buybutler-List": str(lid)}
+    old = logged_in.post("/api/products", json={"name": "Old"}, headers=h).json()
+    run(settings)
+    rate(logged_in, old["id"])  # so the run looks at it
+    new = {}
+    place = export.Export._place
+
+    def meanwhile(self, *args):
+        # After the run has read what was deleted, before it reads products.
+        if not new:
+            if what == "list":
+                assert logged_in.request("DELETE", f"/api/lists/{lid}", json={"confirm_name": "Old"},
+                                         headers=H).status_code == 204
+                assert logged_in.post("/api/lists", json={"name": "New"}, headers=H).json()["id"] == lid
+            else:
+                assert logged_in.delete(f"/api/products/{old['id']}", headers=H).status_code == 204
+            new.update(logged_in.post("/api/products", json={"name": "New"}, headers=h).json())
+        return place(self, *args)
+
+    monkeypatch.setattr(export.Export, "_place", meanwhile)
+    run(settings)
+    assert new["id"] == old["id"]
+    run(settings)
+    assert pending(settings) == ([], [])
+    assert header(product_file(settings, new["id"]))["name"] == "New"
+    logged_in.patch(f"/api/products/{new['id']}", json={"name": "Newer"}, headers=H)
+    run(settings)
+    assert header(product_file(settings, new["id"]))["name"] == "Newer"
+
+
 def test_deleted_before_it_was_ever_written(logged_in, settings):
     p = make_product(logged_in)
     logged_in.delete(f"/api/products/{p['id']}", headers=H)
