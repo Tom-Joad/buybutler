@@ -260,6 +260,7 @@ const LISTS_KEY = "buybutler.lists";
 const Known = {
   copy: null, // { list_id, fetched, products } of the current list
   fetched: 0, // when the copy was last refreshed, in ms
+  run: 0, // counts the refreshes: only the newest one's answer is kept
 
   async load() {
     if (!state.listId) return null;
@@ -277,8 +278,10 @@ const Known = {
     if (!state.user || !state.listId || state.offline) return;
     if (!force && Date.now() - this.fetched < 60000 && this.copy && this.copy.list_id === state.listId) return;
     this.fetched = Date.now();
+    const run = ++this.run;
     try {
       const data = await api("GET", "/api/offline", undefined, { retries: 0 });
+      if (run !== this.run) return;
       this.copy = { list_id: data.list_id, fetched: data.generated_at, products: data.products };
       await idb("known", "readwrite", (s) => s.put(this.copy));
     } catch {
@@ -2732,6 +2735,7 @@ $("#p-delete").addEventListener("click", async () => {
   if (!p || !confirm(t("product.delete_confirm", { name: p.name }))) return;
   try {
     await api("DELETE", `/api/products/${p.id}`);
+    Known.refresh(true);
     go("#/lists");
   } catch (err) {
     showError($("#p-message"), err);
@@ -2801,6 +2805,7 @@ onSubmit($("#product-form"), async (ev) => {
         showInfo(msg, t("form.uploading_picture"));
         p = await api("PUT", `/api/products/${p.id}/image`, await shrink(file));
       }
+      Known.refresh(true);
       go(`#/product/${p.id}`);
       return;
     }
@@ -2966,6 +2971,7 @@ onSubmit($("#rate-form"), async (ev) => {
     if (form.dataset.rating) {
       if (chosenStars === null) body.clear_stars = true;
       const r = await api("PATCH", `/api/ratings/${form.dataset.rating}`, body);
+      Known.refresh(true);
       if (file) {
         showInfo(msg, t("rate.uploading_photo"));
         await api("PUT", `/api/ratings/${r.id}/photo`, await shrink(file));
@@ -3024,6 +3030,7 @@ $("#r-delete").addEventListener("click", async () => {
   if (!form.dataset.rating || !confirm(t("rate.delete_confirm"))) return;
   try {
     await api("DELETE", `/api/ratings/${form.dataset.rating}`);
+    Known.refresh(true);
     go(`#/product/${form.dataset.product}`);
   } catch (err) {
     showError($("#r-message"), err);
@@ -3086,6 +3093,7 @@ onSubmit($("#price-form"), async (ev) => {
         body.clear_quantity = true;
       }
       await api("PATCH", `/api/prices/${form.dataset.price}`, body);
+      Known.refresh(true);
     } else {
       body.client_id = uid();
       const job = newJob(t("job.price", { name: state.product.name }), [
@@ -3108,6 +3116,7 @@ $("#pr-delete").addEventListener("click", async () => {
   if (!form.dataset.price || !confirm(t("price.delete_confirm"))) return;
   try {
     await api("DELETE", `/api/prices/${form.dataset.price}`);
+    Known.refresh(true);
     go(`#/product/${form.dataset.product}`);
   } catch (err) {
     showError($("#pr-message"), err);

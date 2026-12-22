@@ -267,3 +267,19 @@ def test_add_many_takes_the_same_product_in_a_second_list(page, api, second_list
         assert [p["barcode"] for p in found] == ["4000000000018"]
     page.evaluate("bulkScanned('4000000000018')")
     assert page.evaluate("bulk.pending") is None
+
+
+def test_the_copy_on_the_phone_follows_a_change(page, api):  # noqa: F811
+    p = product(api, barcode="4000000000025")
+    rating(api, p["id"])
+    page.evaluate("Known.refresh(true)")
+    assert page.evaluate("Known.byBarcode('4000000000025')")["name"] == "Rye bread"
+    visit(page, f"#/product/{p['id']}/edit", "#view-product-form")
+    page.fill("#product-form [name=name]", "Roggenbrot")
+    page.click("#product-form [type=submit]")
+    page.wait_for_selector("#view-product")
+    page.wait_for_function("() => state.product.ratings && Known.copy.products[0].name === 'Roggenbrot'", timeout=5000)
+    page.once("dialog", lambda d: d.accept())
+    page.click("#p-delete")
+    page.wait_for_selector("#view-lists")
+    page.wait_for_function("() => Known.copy.products.length === 0", timeout=5000)
