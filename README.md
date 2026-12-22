@@ -507,8 +507,8 @@ tests/smoke.sh buybutler:test
 ```
 
 The unit tests cover the API with a temporary database and a mocked Open
-Food Facts; `tests/test_outbox_browser.py` runs the outbox of the interface
-in Chromium (skipped when Playwright isn't installed). The smoke test needs no network: it checks the settings, the
+Food Facts; the `tests/test_*_browser.py` files run the interface in Chromium,
+such as its outbox and forms (skipped when Playwright isn't installed). The smoke test needs no network: it checks the settings, the
 switch to `PUID:PGID`, `HOME`, `TZ`, the start banner, login, a rating, the
 backup command, that data survives a restart and a re-create, and the
 ordered stop.
