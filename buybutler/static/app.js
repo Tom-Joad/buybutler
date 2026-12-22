@@ -598,20 +598,50 @@ async function updateOutboxBadge() {
   if (!$("#view-account").hidden) renderOutbox(jobs);
 }
 
-window.addEventListener("online", () => {
-  // Started offline: check the session and load fresh data now.
-  if (state.offline) {
+// Started offline: check the session and load fresh data once the server
+// answers. Asked from time to time, as the browser reports only its own
+// network, not a server that was away.
+let goingOnline = false;
+
+async function goOnline() {
+  if (!state.offline || goingOnline || document.hidden) return;
+  goingOnline = true;
+  try {
+    state.user = await api("GET", "/api/session", undefined, { retries: 0 });
+    rememberUser(state.user);
+    await loadLists();
+    state.offline = false;
+  } catch (err) {
+    if (err.status !== 401) return; // still away
     state.offline = false;
     state.user = null;
     state.lists = null;
     route();
+    return;
+  } finally {
+    goingOnline = false;
   }
+  await useLanguage(wantedLanguage());
+  $("#offline-bar").hidden = true;
+  // A form being filled in stays as it is; the next page is loaded afresh.
+  const typing = shop.editing || ["#view-product-form", "#view-rate", "#view-price"].some((id) => !$(id).hidden);
+  if (!typing) route();
+  else syncOutbox();
+}
+
+window.addEventListener("online", () => {
+  goOnline();
   syncOutbox();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) syncOutbox();
+  if (document.hidden) return;
+  goOnline();
+  syncOutbox();
 });
-setInterval(syncOutbox, 30000);
+setInterval(() => {
+  goOnline();
+  syncOutbox();
+}, 30000);
 
 function flash(text, error = false) {
   state.flash = { text, error };

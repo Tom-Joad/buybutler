@@ -129,3 +129,32 @@ def test_a_refused_form_can_be_saved_again(page, api):  # noqa: F811
     page.click("#price-form [type=submit]")
     page.wait_for_selector("#view-product")
     assert len(api.get(f"/api/products/{p['id']}").json()["prices"]) == 1
+
+
+@pytest.mark.parametrize("event", ["window.dispatchEvent(new Event('online'))",
+                                   "document.dispatchEvent(new Event('visibilitychange'))"])
+def test_back_online_keeps_an_open_form(page, api, event):  # noqa: F811
+    # Only the server is away: the browser itself never goes offline.
+    page.route("**/api/**", lambda route: route.abort())
+    page.reload()
+    page.wait_for_function("() => state.offline")
+    visit(page, "#/new", "#view-product-form")
+    page.fill("#product-form [name=name]", "Oat milk")
+    page.unroute("**/api/**")
+    page.evaluate(event)
+    page.wait_for_function("() => !state.offline && document.querySelector('#offline-bar').hidden")
+    page.wait_for_timeout(300)
+    assert page.input_value("#product-form [name=name]") == "Oat milk"
+    page.click("#product-form [type=submit]")
+    page.wait_for_selector("#view-rate")
+    assert [p["name"] for p in products(api)] == ["Oat milk"]
+
+
+def test_back_online_loads_the_page_afresh(page, api):  # noqa: F811
+    page.route("**/api/**", lambda route: route.abort())
+    page.reload()
+    page.wait_for_function("() => state.offline")
+    add(api, text="Candles")
+    page.unroute("**/api/**")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_selector("#shop-open .shop-item")
