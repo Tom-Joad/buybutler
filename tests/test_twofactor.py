@@ -276,6 +276,17 @@ def test_ticket_expires_and_belongs_to_the_login(logged_in, settings):
     assert r.status_code == 401 and "start again" in r.json()["detail"]
 
 
+def test_a_changed_password_ends_a_login_waiting_for_its_second_step(logged_in, settings):
+    enable_totp(logged_in, settings)
+    fresh = new_client(settings)
+    step = login(fresh)["second_factor"]
+    r = logged_in.post("/api/session/password", json={"current": PASSWORD, "new": "another long password"}, headers=H)
+    assert r.status_code == 204
+    r = second_factor(fresh, step, current_code(settings, offset=1))
+    assert r.status_code == 401 and "start again" in r.json()["detail"]
+    assert logged_in.get("/api/session").status_code == 200
+
+
 def test_recovery_code_works_once(logged_in, settings):
     codes = enable_totp(logged_in, settings)
     fresh = new_client(settings)
