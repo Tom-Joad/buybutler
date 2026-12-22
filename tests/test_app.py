@@ -880,6 +880,16 @@ def test_unit_price_rounds_half_up(logged_in):
     assert pr["unit_price"] == {"amount_cents": 873, "per": "kg"}
 
 
+def test_unit_price_of_half_a_cent_is_exact():
+    from buybutler import prices
+    rows = [(cents, grams) for grams in range(1, 1001) for cents in (1, 9, 63, 65, 249)
+            if (cents * 2000) % grams == 0 and (cents * 2000 // grams) % 2]
+    assert rows
+    for cents, grams in rows:
+        row = {"amount_cents": cents, "quantity": float(grams), "unit": "g"}
+        assert prices.unit_price(row)["amount_cents"] == (cents * 2000 // grams + 1) // 2, (cents, grams)
+
+
 def test_piece_in_the_interface_languages():
     from buybutler import prices
     for unit in ("piece", "Stück", "pièce", "pieza", "pezzo", "stuk", "szt", "unidade", "adet"):

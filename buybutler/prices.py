@@ -13,11 +13,11 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 # Units that convert into a common base, and the factor to it. Anything else
 # is compared only with entries in the same unit (lower case, trimmed).
 _BASE = {
-    "g": ("kg", 0.001),
-    "kg": ("kg", 1.0),
-    "ml": ("l", 0.001),
-    "cl": ("l", 0.01),
-    "l": ("l", 1.0),
+    "g": ("kg", Decimal("0.001")),
+    "kg": ("kg", Decimal(1)),
+    "ml": ("l", Decimal("0.001")),
+    "cl": ("l", Decimal("0.01")),
+    "l": ("l", Decimal(1)),
 }
 # "Piece" in the languages of the interface, as the unit field suggests it.
 _PIECES = {
@@ -27,19 +27,22 @@ _PIECES = {
 }
 
 
-def base_unit(quantity: float | None, unit: str) -> tuple[float, str] | None:
+def base_unit(quantity: float | None, unit: str) -> tuple[Decimal, str] | None:
     """The quantity in its comparison unit, e.g. (0.5, "kg") for 500 g."""
     if not quantity:
         return None
+    # As it was typed: 144 g times a float 0.001 would be a little over
+    # 0.144 kg, and a unit price of exactly half a cent would round down.
+    amount = Decimal(repr(quantity))
     key = unit.strip().casefold()
     if key in _BASE:
         base, factor = _BASE[key]
-        return quantity * factor, base
+        return amount * factor, base
     if key in _PIECES:
-        return quantity, "piece"
+        return amount, "piece"
     if not key:
         return None
-    return quantity, key
+    return amount, key
 
 
 def unit_price(row: sqlite3.Row) -> dict | None:
@@ -50,7 +53,7 @@ def unit_price(row: sqlite3.Row) -> dict | None:
     amount, per = based
     # Half up, as on a price tag; round() would round 872.5 to 872.
     try:
-        cents = (Decimal(row["amount_cents"]) / Decimal(repr(amount))).quantize(Decimal(1), ROUND_HALF_UP)
+        cents = (Decimal(row["amount_cents"]) / amount).quantize(Decimal(1), ROUND_HALF_UP)
     except InvalidOperation:
         # More digits than Decimal keeps: a quantity stored before
         # QUANTITY_MIN existed. Better no unit price than a broken list.
@@ -98,10 +101,10 @@ def summary(rows: list[sqlite3.Row]) -> dict | None:
         reference = base_unit(regular[0]["quantity"], regular[0]["unit"])
         basis = reference[1] if reference else None
 
-        def key(r: sqlite3.Row) -> float | None:
+        def key(r: sqlite3.Row) -> Decimal | None:
             based = base_unit(r["quantity"], r["unit"])
             if basis is None:
-                return float(r["amount_cents"]) if based is None else None
+                return Decimal(r["amount_cents"]) if based is None else None
             if based is None or based[1] != basis:
                 return None
             return r["amount_cents"] / based[0]
