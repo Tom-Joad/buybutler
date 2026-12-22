@@ -336,7 +336,9 @@ Without a connection:
 - new ratings, prices and products, and changes to the shopping list, wait
   on the phone and are sent when the connection is back; changing or
   deleting a product needs the connection;
-- an unknown barcode is "not known offline" and can be added by hand.
+- an unknown barcode is "not known offline" and can be added by hand;
+- logging out needs the connection: until the server has ended the session,
+  the phone stays logged in and says so.
 
 Product pictures are kept as they are viewed (the newest 300). **Logging
 out deletes the copy and the pictures from the phone.** When a new version

@@ -12,6 +12,19 @@ from .test_outbox_browser import api, browser, page, server  # noqa: F401  (fixt
 from .test_tokens import make_token
 
 
+def test_logging_out_without_a_connection_says_that_it_failed(page):
+    page.goto("/#/account")
+    page.wait_for_selector("#view-account")
+    page.context.set_offline(True)
+    page.click("#logout")
+    page.wait_for_selector("#logout-message.is-error")
+    assert page.evaluate("location.hash") == "#/account"
+    page.context.set_offline(False)
+    page.click("#logout")
+    page.wait_for_selector("#view-login")
+    assert page.context.request.get("/api/session").status == 401
+
+
 def test_turning_on_two_factor_asks_to_check_the_access_keys(page, api):
     assert make_token(api, int(api.headers["X-Buybutler-List"])).status_code == 201
     page.goto("/#/account")

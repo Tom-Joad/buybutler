@@ -1345,6 +1345,7 @@ function showAccount() {
   renderLanguageChoice();
   $("#password-form").reset();
   showInfo($("#a-message"), "");
+  showInfo($("#logout-message"), "");
   updateOutboxBadge();
   showSecurity();
   showTokens();
@@ -2335,7 +2336,14 @@ $("#password-form").addEventListener("submit", async (ev) => {
 });
 
 $("#logout").addEventListener("click", async () => {
-  await api("DELETE", "/api/session").catch(() => {});
+  try {
+    await api("DELETE", "/api/session", undefined, { retries: 0 });
+  } catch (err) {
+    // The page can't delete the session's cookie itself: without the
+    // server's answer this phone is still logged in, and says so.
+    showError($("#logout-message"), err);
+    return;
+  }
   await forgetOffline();
   state.user = null;
   state.lists = null;
