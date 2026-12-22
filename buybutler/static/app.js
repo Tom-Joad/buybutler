@@ -186,14 +186,18 @@ async function send(method, path, payload, headers, retries) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res = null;
+    let text = "";
     try {
       res = await fetch(path, { method, headers, body: payload, credentials: "same-origin", signal: controller.signal });
+      clearTimeout(timer);
+      // The connection can also drop while the answer is still arriving.
+      text = await res.text();
     } catch {
       res = null;
     } finally {
       clearTimeout(timer);
     }
-    if (res && ![502, 503, 504].includes(res.status)) return { res, repeated: attempt > 0 };
+    if (res && ![502, 503, 504].includes(res.status)) return { res, text, repeated: attempt > 0 };
     if (attempt >= retries) throw new NetworkError();
     await sleep(RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)]);
   }
@@ -211,7 +215,7 @@ async function api(method, path, body, { retries = RETRY_DELAYS.length, list } =
     payload = JSON.stringify(body);
     headers["Content-Type"] = "application/json";
   }
-  const { res, repeated } = await send(method, path, payload, headers, retries);
+  const { res, text, repeated } = await send(method, path, payload, headers, retries);
   // A repeated delete whose first copy got through finds nothing left.
   if (method === "DELETE" && repeated && res.status === 404) return null;
   // A wrong password or code during the login is no reason to go to the login.
@@ -222,7 +226,14 @@ async function api(method, path, body, { retries = RETRY_DELAYS.length, list } =
     throw new ApiError(401, t("error.logged_out"));
   }
   if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  let data = {};
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // Not from Buybutler, such as the login page of a shop's Wi-Fi: nothing
+    // was saved there.
+    if (res.ok) throw new NetworkError();
+  }
   if (!res.ok) {
     let detail = data.detail;
     if (Array.isArray(detail)) {

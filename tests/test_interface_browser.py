@@ -1,0 +1,63 @@
+"""The forms and lists of app.js in a real browser: what a second tap, a lost
+answer or a page left early must not do. Needs Playwright with Chromium, as
+tests/test_outbox_browser.py."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from .test_app import H
+from .test_outbox_browser import api, browser, outbox, page, sent, server  # noqa: F401  (fixtures)
+from .test_shopping import add, items
+
+
+@pytest.fixture(autouse=True)
+def no_products(api):  # noqa: F811
+    for p in products(api):
+        api.delete(f"/api/products/{p['id']}")
+
+
+def products(c: httpx.Client) -> list[dict]:
+    return c.get("/api/products?verdict=all").json()["products"]
+
+
+def product(c: httpx.Client, name: str = "Rye bread", **kw) -> dict:
+    r = c.post("/api/products", json={"name": name} | kw)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def rating(c: httpx.Client, product_id: int, **kw) -> dict:
+    r = c.post(f"/api/products/{product_id}/ratings", json={"buy_again": True} | kw)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def visit(page, hash_: str, view: str) -> None:  # noqa: F811
+    page.evaluate("(hash) => { location.hash = hash; }", hash_)
+    page.wait_for_selector(view)
+
+
+def slow(page, part: str, ms: int = 500) -> None:  # noqa: F811
+    """Answers to requests whose address holds `part` arrive late."""
+    page.evaluate("""([part, ms]) => {
+        const real = window.fetch;
+        window.fetch = async (url, options) => {
+            const res = await real(url, options);
+            if (String(url).includes(part)) await new Promise((r) => setTimeout(r, ms));
+            return res;
+        };
+    }""", [part, ms])
+
+
+@pytest.mark.parametrize("answer", ["", "<html>Welcome to our Wi-Fi</html>"])
+def test_an_answer_that_is_none_leaves_the_job_waiting(page, api, answer):  # noqa: F811
+    page.route("**/api/products", lambda route: route.fulfill(status=200, body=answer))
+    assert page.evaluate("""() => submitJob(newJob("Tea", [
+        { ref: "product", method: "POST", path: "/api/products", body: { name: "Tea", client_id: uid() }, list: state.listId },
+        { ref: "rating", method: "POST", path: "/api/products/{product}/ratings", body: { buy_again: true, client_id: uid() } },
+    ]))""") == "queued"
+    page.unroute("**/api/products")
+    assert sent(page) == []
+    assert [(p["name"], p["rating_count"]) for p in products(api)] == [("Tea", 1)]
