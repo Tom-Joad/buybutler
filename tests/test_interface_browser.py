@@ -302,3 +302,29 @@ def test_the_camera_stops_when_the_page_was_left_meanwhile(page, waiting_for):  
     visit(page, "#/lists", "#view-lists")
     page.evaluate("async () => { window.answer(); await window.starting; }")
     assert page.evaluate("[camera, window.track.readyState]") == [None, "ended"]
+
+
+def test_an_older_search_never_replaces_a_newer_one(page, api):  # noqa: F811
+    product(api, "Rye bread")
+    product(api, "Oat milk")
+    visit(page, "#/lists?verdict=all", "#view-lists")
+    page.wait_for_function("() => document.querySelectorAll('#l-items li').length === 2")
+    slow(page, "q=r&")
+    page.evaluate("""async () => {
+        const { q } = document.querySelector("#filter-form");
+        q.value = "r";
+        const older = loadList();
+        q.value = "oat";
+        await Promise.all([older, loadList()]);
+    }""")
+    assert page.locator("#l-items .name").all_text_contents() == ["Oat milk"]
+
+
+def test_an_older_shopping_list_never_replaces_a_newer_one(page, api):  # noqa: F811
+    slow(page, "store=Old")
+    page.evaluate("localStorage.setItem(STORE_KEY, 'Old')")
+    page.evaluate("() => { window.older = loadShop(); }")
+    page.wait_for_timeout(150)
+    add(api, text="Candles")
+    page.evaluate("async () => { localStorage.setItem(STORE_KEY, ''); await loadShop(); await window.older; }")
+    assert [i["name"] for i in page.evaluate("shop.data.items")] == ["Candles"]

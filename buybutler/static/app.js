@@ -1518,20 +1518,26 @@ function overlay(items, jobs, store) {
   return items;
 }
 
+let shopLoads = 0; // counts the fetches: an older answer never replaces a newer one
+
 async function loadShop() {
+  const run = ++shopLoads;
   const store = shopStore();
   let data;
   try {
     if (state.offline) throw new NetworkError();
     data = await api("GET", `/api/shopping?store=${encodeURIComponent(store)}`, undefined, { retries: 0 });
+    if (run !== shopLoads) return;
     idb("shopping", "readwrite", (s) => s.put(data)).catch(() => {});
   } catch (err) {
+    if (run !== shopLoads) return;
     if (!err.offline) throw err;
     data = await idb("shopping", "readonly", (s) => s.get(state.listId)).catch(() => null);
     if (!data) throw err;
     // The positions saved were those of the store chosen then.
     if (!sameStore(data.store, store)) data = { ...data, items: data.items.map((i) => ({ ...i, position: null })) };
   }
+  if (run !== shopLoads) return;
   shop.data = data;
   renderShop();
 }
@@ -3168,7 +3174,10 @@ async function showLists(params) {
   await loadList();
 }
 
+let listLoads = 0; // as shopLoads, for the product list
+
 async function loadList() {
+  const run = ++listLoads;
   const form = $("#filter-form");
   for (const b of document.querySelectorAll(".tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.verdict === state.verdict));
@@ -3188,11 +3197,13 @@ async function loadList() {
     ({ products, more } = await api("GET", `/api/products?${q}`));
     if (more) note = ` · ${t("products.more")}`;
   } catch (err) {
+    if (run !== listLoads) return;
     const copy = err.offline ? await Known.load() : null;
     if (!copy) throw err;
     products = filterKnown(copy.products, Object.fromEntries(q));
     note = ` · ${offlineNote()}`;
   }
+  if (run !== listLoads) return;
   $("#l-count").textContent = `${t("count.products", { n: products.length })}${note}`;
   $("#l-items").replaceChildren(
     ...products.map((p) =>
