@@ -1652,11 +1652,12 @@ function shopChange(item, changes, label) {
 
 // Shown at once, sent in order. When older shopping changes still wait on
 // the phone, this one waits behind them (an item added offline must exist
-// before it can be ticked).
+// before it can be ticked). Resolves to what became of it: { queued, error }.
 function shopSend(label, step) {
   const job = newJob(label, [{ ref: "shop", list: state.listId, ...step }]);
   shop.inFlight++;
   shop.local.push(job);
+  const outcome = { queued: false, error: null };
   shopChain = shopChain.then(async () => {
     try {
       const waiting = (await Outbox.all().catch(() => [])).some((j) => j.steps.some((s) => !s.done
@@ -1665,10 +1666,12 @@ function shopSend(label, step) {
         await Outbox.put(job).catch(() => {});
         updateOutboxBadge();
         syncOutbox();
+        outcome.queued = true;
         return;
       }
-      await submitJob(job);
+      outcome.queued = (await submitJob(job)) === "queued";
     } catch (err) {
+      outcome.error = err;
       showError($("#shop-message"), err);
     } finally {
       shop.inFlight--;
@@ -1677,6 +1680,7 @@ function shopSend(label, step) {
     if (!$("#view-shop").hidden && !state.offline) await loadShop().catch(() => {});
   });
   renderShop();
+  return shopChain.then(() => outcome);
 }
 
 // The item as the shopping list shows it until the server has it. A product
@@ -1699,7 +1703,11 @@ function addToShopping({ product, text, quantity = "" }) {
   if (product) body.product_id = product.id;
   else body.text = text;
   const local = shopItemLocal(clientId, { product, text, quantity });
-  shopSend(t("job.shopping", { name: local.name }), { method: "POST", path: "/api/shopping", body, local });
+  return shopSend(t("job.shopping", { name: local.name }), {
+    method: "POST", path: "/api/shopping", body, local,
+    // A product page can be open while another list is chosen.
+    list: (product && product.list_id) || state.listId,
+  });
 }
 
 // "2x" becomes "3x"; anything else that isn't a count gets one in front.
@@ -1952,11 +1960,15 @@ $("#shop-scan-more").addEventListener("click", () => {
   shopNote(t("shop.quantity_now", { name: item.name, quantity: item.quantity }), item);
 });
 
-$("#p-shop").addEventListener("click", () => {
+$("#p-shop").addEventListener("click", async () => {
   const p = state.product;
   if (!p || !shoppingOk(p)) return;
-  addToShopping({ product: p });
-  showInfo($("#p-message"), t("product.on_shopping", { name: p.name }));
+  const msg = $("#p-message");
+  showInfo(msg, t("common.saving"));
+  const { queued, error } = await addToShopping({ product: p });
+  if (!state.product || state.product.id !== p.id) return; // another product meanwhile
+  if (error) showError(msg, error);
+  else showInfo(msg, queued ? t("error.queued") : t("product.on_shopping", { name: p.name }));
 });
 
 // ---- Two-factor login (account) -------------------------------------------

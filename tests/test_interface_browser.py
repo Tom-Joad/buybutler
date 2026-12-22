@@ -158,3 +158,36 @@ def test_back_online_loads_the_page_afresh(page, api):  # noqa: F811
     page.unroute("**/api/**")
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     page.wait_for_selector("#shop-open .shop-item")
+
+
+@pytest.fixture
+def second_list(api):  # noqa: F811
+    lid = api.post("/api/lists", json={"name": "Second"}).json()["id"]
+    yield lid
+    api.request("DELETE", f"/api/lists/{lid}", json={"confirm_name": "Second"})
+
+
+def test_to_the_shopping_list_of_the_products_own_list(page, api, second_list):  # noqa: F811
+    p = product(api)
+    page.evaluate("(id) => loadLists().then(() => setList(id))", second_list)
+    visit(page, f"#/product/{p['id']}", "#view-product")
+    page.wait_for_function("() => state.product.ratings")
+    page.click("#p-shop")
+    page.wait_for_function("() => /is on the shopping list/.test(document.querySelector('#p-message').textContent)")
+    assert [i["product_id"] for i in items(api)] == [p["id"]]
+
+
+def test_to_the_shopping_list_says_when_it_failed(page, api):  # noqa: F811
+    p = product(api)
+    visit(page, f"#/product/{p['id']}", "#view-product")
+    page.wait_for_function("() => state.product.ratings")
+    page.route("**/api/shopping", lambda route: route.fulfill(status=409, json={"detail": "the list is full"}))
+    page.click("#p-shop")
+    page.wait_for_selector("#p-message.is-error")
+    page.unroute("**/api/shopping")
+    page.context.set_offline(True)
+    page.click("#p-shop")
+    page.wait_for_function("() => /Saved on this phone/.test(document.querySelector('#p-message').textContent)")
+    page.context.set_offline(False)
+    assert sent(page) == []
+    assert [i["product_id"] for i in items(api)] == [p["id"]]
