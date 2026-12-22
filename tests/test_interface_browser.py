@@ -341,3 +341,19 @@ def test_a_page_left_while_loading_does_not_come_up(page, api, left):  # noqa: F
     visit(page, "#/account", "#view-account")
     page.wait_for_timeout(1500)
     assert page.evaluate("[...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id)") == ["view-account"]
+
+
+def test_a_picture_shows_when_the_browsers_storage_is_full(browser, api):  # noqa: F811
+    worker = api.get("/sw.js").text
+    blank = browser.new_page()
+    assert blank.evaluate("""async (worker) => {
+        const self = { addEventListener() {}, location };
+        const caches = { open: async () => ({
+            match: async () => undefined,
+            put: async () => { throw new DOMException("full", "QuotaExceededError"); },
+        }) };
+        const picture = new Function("self", "caches", "fetch", `${worker}; return picture;`)(
+            self, caches, async () => new Response("jpeg"));
+        return (await picture("/images/products/x.jpg")).text();
+    }""", worker) == "jpeg"
+    blank.close()

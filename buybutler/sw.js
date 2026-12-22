@@ -42,9 +42,13 @@ async function picture(request) {
   if (hit) return hit;
   const response = await fetch(request);
   if (response.ok) {
-    await cache.put(request, response.clone());
-    const keys = await cache.keys();
-    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PICTURES))) await cache.delete(old);
+    try {
+      await cache.put(request, response.clone());
+      const keys = await cache.keys();
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PICTURES))) await cache.delete(old);
+    } catch {
+      // The browser's storage is full: the picture shows, it just isn't kept.
+    }
   }
   return response;
 }
