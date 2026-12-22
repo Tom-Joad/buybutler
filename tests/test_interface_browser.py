@@ -252,3 +252,18 @@ def test_the_order_is_saved_with_an_edit_form_open(page, api):  # noqa: F811
     assert page.locator("#shop-message").text_content() == ""
     ordered = sorted(items(api), key=lambda i: i["position"])
     assert [i["name"] for i in ordered] == ["Salt", "Bread", "Milk"]
+
+
+def test_add_many_takes_the_same_product_in_a_second_list(page, api, second_list):  # noqa: F811
+    first = page.evaluate("state.listId")
+    visit(page, "#/scan", "#view-scan")
+    page.evaluate("document.querySelector('#bulk-on').checked = true")
+    for lid in (first, second_list):
+        page.evaluate("(id) => loadLists().then(() => setList(id))", lid)
+        page.evaluate("bulkScanned('4000000000018')")
+        page.click("#bulk-ok")
+        page.evaluate("bulkChain")
+        found = api.get("/api/products?verdict=all", headers={"X-Buybutler-List": str(lid)}).json()["products"]
+        assert [p["barcode"] for p in found] == ["4000000000018"]
+    page.evaluate("bulkScanned('4000000000018')")
+    assert page.evaluate("bulk.pending") is None

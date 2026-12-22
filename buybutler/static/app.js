@@ -2491,7 +2491,7 @@ $("#manual-form").addEventListener("submit", async (ev) => {
 
 const bulk = {
   pending: null, // the barcode waiting for OK or Skip
-  items: [], // { code, name, status, productId }, newest first
+  items: [], // { list, code, name, status, productId }, newest first
 };
 let bulkChain = Promise.resolve();
 
@@ -2499,7 +2499,7 @@ const bulkOn = () => $("#bulk-on").checked && canEdit();
 
 async function bulkScanned(code) {
   if (bulk.pending) return; // one card at a time
-  const seen = bulk.items.find((i) => i.code === code);
+  const seen = bulk.items.find((i) => i.code === code && i.list === state.listId);
   if (seen) {
     showInfo($("#scan-message"), t("bulk.in_round", { name: seen.name || code }));
     return;
@@ -2507,7 +2507,7 @@ async function bulkScanned(code) {
   showInfo($("#scan-message"), "");
   const known = await Known.byBarcode(code);
   if (known) {
-    bulk.items.unshift({ code, name: known.name, status: "known", productId: known.id });
+    bulk.items.unshift({ list: state.listId, code, name: known.name, status: "known", productId: known.id });
     renderBulk();
     return;
   }
@@ -2521,7 +2521,7 @@ function bulkSend(code) {
     ref: "product", method: "POST", path: "/api/products/scan", body: { client_id: clientId, barcode: code },
     list: state.listId, keep: true,
   }]);
-  const item = { code, name: "", status: "sending", productId: null };
+  const item = { list: state.listId, code, name: "", status: "sending", productId: null };
   bulk.items.unshift(item);
   renderBulk();
   // One after the other: the server looks each up in Open Food Facts.
