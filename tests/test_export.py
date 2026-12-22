@@ -209,6 +209,38 @@ def test_every_change_to_a_list_marks_it(logged_in, settings):
     assert marked("renamed")["name"] == "Zuhause"
 
 
+def test_a_renamed_list_marks_its_products(logged_in, settings):
+    p = make_product(logged_in)
+    other = other_user_with_list(logged_in, settings)
+    theirs = make_product(other, name="Theirs")
+    run(settings)
+    logged_in.patch("/api/lists/1", json={"name": "Home"}, headers=H)
+    assert pending(settings) == ([], [1])  # the same name: nothing in the products changes
+    logged_in.patch("/api/lists/1", json={"name": "Daheim"}, headers=H)
+    assert pending(settings) == ([p["id"]], [1])
+    run(settings)
+    assert header(product_file(settings, p["id"]))["list"] == "Daheim"
+    assert header(product_file(settings, theirs["id"]))["list"] == "other's list"
+
+
+def test_products_of_a_list_renamed_before_are_put_right(tmp_path, settings):
+    """Schema 10 (1.4.19), exported, with a list name the files don't show."""
+    conn = sqlite3.connect(settings.database)
+    for version in range(10):
+        conn.executescript("BEGIN;" + db.MIGRATIONS[version] + f"PRAGMA user_version = {version + 1}; COMMIT;")
+    now = db.now()
+    conn.execute("INSERT INTO lists (id, name, created_at, updated_at) VALUES (1, 'New', ?, ?)", (now, now))
+    conn.execute("INSERT INTO products (id, list_id, name, created_at, updated_at) VALUES (1, 1, 'Rye', ?, ?)",
+                 (now, now))
+    conn.execute("UPDATE lists SET exported_rev = export_rev")
+    conn.execute("UPDATE products SET exported_rev = export_rev")
+    conn.commit()
+    conn.close()
+    assert db.migrate(settings.database) == (10, len(db.MIGRATIONS))
+    run(settings)
+    assert header(product_file(settings, 1))["list"] == "New"
+
+
 def test_shopping_and_logins_mark_nothing(logged_in, settings):
     p = make_product(logged_in)
     run(settings)
