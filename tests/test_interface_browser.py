@@ -328,3 +328,16 @@ def test_an_older_shopping_list_never_replaces_a_newer_one(page, api):  # noqa: 
     add(api, text="Candles")
     page.evaluate("async () => { localStorage.setItem(STORE_KEY, ''); await loadShop(); await window.older; }")
     assert [i["name"] for i in page.evaluate("shop.data.items")] == ["Candles"]
+
+
+@pytest.mark.parametrize("left", ["product/{id}/rate", "product/{id}/price", "product/{id}/edit", "product/{id}",
+                                  "manage", "manage/{list}"])
+def test_a_page_left_while_loading_does_not_come_up(page, api, left):  # noqa: F811
+    p = product(api)
+    slow(page, "/api/lists" if left.startswith("manage") else f"/api/products/{p['id']}")
+    left = left.format(id=p["id"], list=page.evaluate("state.listId"))
+    page.evaluate("(hash) => { location.hash = hash; }", f"#/{left}")
+    page.wait_for_timeout(100)
+    visit(page, "#/account", "#view-account")
+    page.wait_for_timeout(1500)
+    assert page.evaluate("[...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id)") == ["view-account"]

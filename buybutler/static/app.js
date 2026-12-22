@@ -834,7 +834,8 @@ function onSubmit(form, handler) {
 }
 
 async function route() {
-  const [path, query] = location.hash.replace(/^#/, "").split("?");
+  const { hash } = location;
+  const [path, query] = hash.replace(/^#/, "").split("?");
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
 
@@ -887,6 +888,8 @@ async function route() {
       state.listId = storedListId();
     }
   }
+  // The user went on meanwhile; that page has its own route().
+  if (location.hash !== hash) return;
   if (state.user && state.lists && state.lists.length === 0 && state.listId === null
       && !["manage", "account", "login"].includes(parts[0])) {
     flash(t("scan.first_list"));
@@ -926,7 +929,7 @@ async function route() {
         return showScan();
     }
   } catch (err) {
-    if (err.status === 401) return;
+    if (err.status === 401 || location.hash !== hash) return;
     show("view-scan", "scan");
     showError($("#scan-message"), err);
   }
@@ -1016,6 +1019,7 @@ $("#list-select").addEventListener("change", (ev) => {
 
 async function showManage() {
   await loadLists();
+  if (location.hash.split("?")[0] !== "#/manage") return; // the user moved on meanwhile
   show("view-manage", "lists");
   showInfo($("#m-message"), "");
   takeFlash($("#m-message"));
@@ -1057,6 +1061,7 @@ async function showListDetail(id) {
   const list = state.lists.find((l) => l.id === id);
   if (!list) throw new ApiError(404, "list not found");
   const { members } = await api("GET", `/api/lists/${id}/members`);
+  if (location.hash.split("?")[0] !== `#/manage/${id}`) return; // the user moved on meanwhile
   show("view-list", "lists");
   const owner = list.role === "owner";
   showInfo($("#l1-message"), "");
@@ -2629,6 +2634,7 @@ async function lookup(barcode) {
 
 async function showProduct(id) {
   const known = await Known.byId(id);
+  if (location.hash.split("?")[0] !== `#/product/${id}`) return; // the user moved on meanwhile
   // Started offline, the bar at the top says so already.
   if (known) renderProduct({ ...known, ratings: null, prices: null }, "");
   if (state.offline && known) return;
@@ -2642,7 +2648,7 @@ async function showProduct(id) {
     }
     throw err;
   }
-  if (location.hash.split("?")[0] !== `#/product/${id}`) return; // the user moved on meanwhile
+  if (location.hash.split("?")[0] !== `#/product/${id}`) return;
   renderProduct(p, null);
 }
 
@@ -2760,7 +2766,9 @@ $("#p-delete").addEventListener("click", async () => {
 // ---- Product form -----------------------------------------------------------
 
 async function showProductForm(id, barcode) {
+  const { hash } = location;
   await loadFacets();
+  if (location.hash !== hash) return; // the user moved on meanwhile
   const form = $("#product-form");
   form.reset();
   showInfo($("#pf-message"), "");
@@ -2770,6 +2778,7 @@ async function showProductForm(id, barcode) {
 
   if (id) {
     const p = await api("GET", `/api/products/${id}`);
+    if (location.hash !== hash) return;
     state.product = p;
     show("view-product-form", "lists");
     $("#pf-title").textContent = t("form.edit_product");
@@ -2901,12 +2910,14 @@ function renderStars() {
 }
 
 async function showRateForm(productId, ratingId, pendingJobId = null) {
+  const { hash } = location;
   let p;
   const form = $("#rate-form");
   delete form.dataset.pending;
   if (pendingJobId) {
     // The product exists only in the outbox so far.
     const job = await Outbox.get(pendingJobId).catch(() => null);
+    if (location.hash !== hash) return; // the user moved on meanwhile
     if (!job) {
       const sent = state.sentProducts[pendingJobId];
       if (sent) return go(`#/product/${sent}/rate`);
@@ -2927,6 +2938,7 @@ async function showRateForm(productId, ratingId, pendingJobId = null) {
       if (!known) throw err;
       p = { ...known, ratings: [] };
     }
+    if (location.hash !== hash) return;
   }
   state.product = p;
   show("view-rate", "scan");
@@ -3055,6 +3067,7 @@ $("#r-delete").addEventListener("click", async () => {
 // ---- Price form -------------------------------------------------------------
 
 async function showPriceForm(productId, priceId) {
+  const { hash } = location;
   await loadFacets();
   let p;
   try {
@@ -3065,6 +3078,7 @@ async function showPriceForm(productId, priceId) {
     if (!known) throw err;
     p = { ...known, prices: [] };
   }
+  if (location.hash !== hash) return; // the user moved on meanwhile
   state.product = p;
   show("view-price", "lists");
   const form = $("#price-form");
