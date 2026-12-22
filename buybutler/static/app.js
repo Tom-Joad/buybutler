@@ -1566,6 +1566,10 @@ async function renderShop() {
   elsewhere.sort((a, b) => a.store.localeCompare(b.store) || byPlace(a, b));
   const done = items.filter((i) => i.checked).sort((a, b) => (b.checked_at || "").localeCompare(a.checked_at || ""));
 
+  // An open edit form moves on to the new row of its item, as it is.
+  const form = shop.editing && $("#view-shop .shop-edit");
+  const focused = form && form.contains(document.activeElement) ? document.activeElement : null;
+
   $("#shop-add").hidden = !editable;
   $("#shop-scan").hidden = !editable;
   $("#shop-open").replaceChildren(...here.map((i) => shopRow(i, editable, true)));
@@ -1577,6 +1581,15 @@ async function renderShop() {
   $("#shop-done-title").hidden = done.length === 0;
   $("#shop-done").replaceChildren(...done.map((i) => shopRow(i, editable, false)));
   $("#shop-clear").hidden = !editable || done.length === 0;
+
+  if (!form) return;
+  const row = [...document.querySelectorAll(".shop-item")].find((li) => li.dataset.id === shop.editing);
+  if (!row || !editable) {
+    shop.editing = null; // removed by another phone
+    return;
+  }
+  row.after(form);
+  if (focused) focused.focus();
 }
 
 function shopRow(item, editable, draggable) {
@@ -1796,7 +1809,8 @@ function startDrag(ev, li) {
     window.removeEventListener("pointercancel", end);
     li.classList.remove("is-dragging");
     shop.dragging = false;
-    const keys = [...list.children].map((row) => row.dataset.key);
+    // Only the items: an open edit form sits between them.
+    const keys = [...list.querySelectorAll(".shop-item")].map((row) => row.dataset.key);
     shopSend(t("job.order"), { method: "PUT", path: "/api/shopping/order", body: { store: shopStore(), keys } });
   };
   window.addEventListener("pointermove", move, { passive: false });

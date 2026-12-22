@@ -210,3 +210,45 @@ def test_rating_a_product_that_another_tab_sent(page, api):  # noqa: F811
     page.wait_for_selector("#view-product")
     assert [(p["name"], p["rating_count"]) for p in products(api)] == [("Oat milk", 1)]
     other.close()
+
+
+def open_edit(page, name: str) -> None:  # noqa: F811
+    page.locator(".shop-item", has_text=name).locator(".edit").click()
+
+
+def test_an_open_edit_form_stays_through_an_update(page, api):  # noqa: F811
+    first = add(api, text="Bread").json()
+    page.evaluate("loadShop()")
+    open_edit(page, "Bread")
+    page.fill(".shop-edit [name=quantity]", "3x")
+    add(api, text="Milk")
+    page.evaluate("loadShop()")
+    page.wait_for_function("() => document.querySelectorAll('.shop-item').length === 2")
+    assert page.input_value(".shop-edit [name=quantity]") == "3x"
+    assert page.evaluate("document.activeElement.name") == "quantity"
+    page.click(".shop-edit [type=submit]")
+    page.evaluate("shopChain")
+    assert next(i for i in items(api) if i["id"] == first["id"])["quantity"] == "3x"
+    # Removed by another phone while its form is open: updates go on.
+    open_edit(page, "Bread")
+    api.delete(f"/api/shopping/{first['id']}")
+    page.evaluate("loadShop()")
+    page.wait_for_function("() => document.querySelectorAll('.shop-item').length === 1 && shop.editing === null")
+    assert page.locator(".shop-edit").count() == 0
+
+
+def test_the_order_is_saved_with_an_edit_form_open(page, api):  # noqa: F811
+    for name in ("Bread", "Milk", "Salt"):
+        add(api, text=name)
+    page.evaluate("loadShop()")
+    page.wait_for_function("() => document.querySelectorAll('.shop-item').length === 3")
+    open_edit(page, "Bread")
+    start = page.locator(".shop-item", has_text="Salt").locator(".handle").bounding_box()
+    page.mouse.move(start["x"] + 5, start["y"] + 5)
+    page.mouse.down()
+    page.mouse.move(start["x"] + 5, page.locator(".shop-item", has_text="Bread").bounding_box()["y"] + 2, steps=5)
+    page.mouse.up()
+    page.evaluate("shopChain")
+    assert page.locator("#shop-message").text_content() == ""
+    ordered = sorted(items(api), key=lambda i: i["position"])
+    assert [i["name"] for i in ordered] == ["Salt", "Bread", "Milk"]
