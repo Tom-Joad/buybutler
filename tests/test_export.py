@@ -501,6 +501,26 @@ def test_the_trash_is_emptied_after_the_days_set(settings):
     assert export.Export(dataclasses.replace(settings, trash_days=0)).empty_trash() == 0
 
 
+def test_the_running_app_empties_the_trash_without_a_change(settings, monkeypatch):
+    monkeypatch.setattr(export, "_TRASH_SECONDS", 0.05)
+    exporter = export.Exporter(dataclasses.replace(settings, export=True, export_seconds=0))
+    db.migrate(settings.database)
+    exporter.start()
+    try:
+        # Not there at the start yet.
+        deadline = time.monotonic() + 5
+        while not (settings.export_dir / "FORMAT.md").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.2)
+        old = settings.trash / "7-old-20200101-120000"
+        old.mkdir(parents=True)
+        while old.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not old.exists()
+    finally:
+        exporter.stop()
+
+
 # ---- start, commands, switch -------------------------------------------------
 
 

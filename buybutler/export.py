@@ -40,6 +40,8 @@ _SPELLED = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 _UNSAFE = re.compile("[\x7f-\x9f  \ud800-\udfff﻿￾￿]")
 # Products read, rendered and written per read transaction.
 _CHUNK = 500
+# How often the running app looks for folders to remove from the trash.
+_TRASH_SECONDS = 86400
 
 
 def _quoted(value: str) -> str:
@@ -347,6 +349,7 @@ class Exporter:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._emptied = 0.0  # when the trash was last looked through
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="export", daemon=True)
@@ -365,7 +368,8 @@ class Exporter:
     def _loop(self) -> None:
         self._once(start=True)
         while True:
-            self._wake.wait()
+            # Also without a change: the trash is emptied day by day.
+            self._wake.wait(_TRASH_SECONDS)
             if self._stop.wait(self.delay):
                 return
             self._wake.clear()
@@ -376,6 +380,8 @@ class Exporter:
         try:
             if start:
                 self.export.prepare()
+            if start or began - self._emptied >= _TRASH_SECONDS:
+                self._emptied = began
                 trashed = self.export.empty_trash()
                 if trashed:
                     log.info("trash_emptied", extra={"removed": trashed})
