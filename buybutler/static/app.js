@@ -2395,6 +2395,7 @@ async function startCamera(target = SCANNERS.scan) {
   if (camera && camera.target === target) return;
   stopCamera();
   const msg = $(target.msg);
+  const { hash } = location;
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -2405,12 +2406,20 @@ async function startCamera(target = SCANNERS.scan) {
     showError(msg, new Error(t("camera.no_access")));
     return;
   }
-  if (camera) stopCamera(); // a second tap while the first was waiting for access
   const video = $(target.video);
+  // Left while waiting for access: nobody would see that the camera is on.
+  if (location.hash !== hash || document.hidden || video.closest(".view").hidden) {
+    for (const track of stream.getTracks()) track.stop();
+    return;
+  }
+  if (camera) stopCamera(); // a second tap while the first was waiting for access
+  // Set before the picture starts, so stopCamera() reaches it from here on.
+  const mine = { stream, busy: false, timer: null, target, last: null };
+  camera = mine;
   if (target.frame) $(target.frame).hidden = false;
   video.srcObject = stream;
   await video.play().catch(() => {});
-  camera = { stream, busy: false, timer: null, target, last: null };
+  if (camera !== mine) return;
   $(target.start).hidden = true;
   $(target.stop).hidden = false;
   $(target.state).textContent = t("camera.point");

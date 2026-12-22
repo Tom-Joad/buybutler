@@ -283,3 +283,22 @@ def test_the_copy_on_the_phone_follows_a_change(page, api):  # noqa: F811
     page.click("#p-delete")
     page.wait_for_selector("#view-lists")
     page.wait_for_function("() => Known.copy.products.length === 0", timeout=5000)
+
+
+@pytest.mark.parametrize("waiting_for", ["access", "picture"])
+def test_the_camera_stops_when_the_page_was_left_meanwhile(page, waiting_for):  # noqa: F811
+    page.evaluate("""(waitingFor) => {
+        const stream = document.createElement("canvas").captureStream();
+        window.track = stream.getTracks()[0];
+        window.asked = new Promise((resolve) => { window.answer = resolve; });
+        navigator.mediaDevices.getUserMedia = async () => {
+            if (waitingFor === "access") await window.asked;
+            return stream;
+        };
+        const video = document.querySelector("#shop-video");
+        video.play = () => (waitingFor === "picture" ? window.asked : Promise.resolve());
+        window.starting = startCamera(SCANNERS.shop);
+    }""", waiting_for)
+    visit(page, "#/lists", "#view-lists")
+    page.evaluate("async () => { window.answer(); await window.starting; }")
+    assert page.evaluate("[camera, window.track.readyState]") == [None, "ended"]
