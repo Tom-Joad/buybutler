@@ -386,8 +386,10 @@ class Exporter:
                 if trashed:
                     log.info("trash_emptied", extra={"removed": trashed})
             done = self.export.run(check=start)
-        except Exception:  # noqa: BLE001  (the next run tries again)
-            log.exception("export_failed")
+        except Exception as exc:  # noqa: BLE001  (the next run tries again)
+            # Not the message: it can hold a path, and with it the name of a
+            # product or list.
+            log.error("export_failed", extra={"error": type(exc).__name__, "errno": getattr(exc, "errno", None)})
             return
         if any(done.values()):
             log.info("export_written", extra={**done, "seconds": round(time.monotonic() - began, 2)})

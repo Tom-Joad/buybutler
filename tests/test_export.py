@@ -635,3 +635,15 @@ def test_files_follow_the_umask(logged_in, settings, monkeypatch):
     monkeypatch.setattr(files, "MODE", 0o664)
     run(settings)
     assert product_file(settings, p["id"]).stat().st_mode & 0o777 == 0o664
+
+
+def test_a_failed_export_logs_no_name(logged_in, settings, monkeypatch, caplog):
+    make_product(logged_in, name="Secret chocolate")
+    monkeypatch.setattr(files.os, "replace", lambda src, dst: (_ for _ in ()).throw(
+        PermissionError(13, "Permission denied", str(src), None, str(dst))))
+    export.Exporter(settings)._once()
+    failed = [r for r in caplog.records if r.getMessage() == "export_failed"]
+    assert [(r.error, r.errno) for r in failed] == [("PermissionError", 13)]
+    from buybutler.logging_setup import JsonFormatter
+    text = " ".join(JsonFormatter().format(r) for r in caplog.records)
+    assert "chocolate" not in text and "home" not in text
