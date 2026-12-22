@@ -664,6 +664,34 @@ def test_lookup_not_found_and_failure(logged_in, fake_off):
     assert logged_in.get("/api/lookup", params={"barcode": "abc"}).status_code == 422
 
 
+@pytest.mark.parametrize("call", ["lookup", "scan"])
+def test_a_slow_lookup_does_not_block_other_writes(logged_in, settings, fake_off, call):
+    # Last seen more than an hour ago: this request extends the session.
+    with db.session(settings.database) as conn:
+        conn.execute("UPDATE sessions SET last_seen_at = '2020-01-01T00:00:00.000Z'")
+    written: list[bool] = []
+
+    def meanwhile(request):
+        conn = sqlite3.connect(settings.database, timeout=0)
+        try:
+            with conn:
+                conn.execute("UPDATE users SET language = 'de'")
+            written.append(True)
+        except sqlite3.OperationalError:
+            written.append(False)
+        finally:
+            conn.close()
+        return fake_off.handler(request)
+
+    client = TestClient(create_app(settings, transport=httpx.MockTransport(meanwhile)), cookies=logged_in.cookies)
+    if call == "lookup":
+        r = client.get("/api/lookup?barcode=4000000000001")
+    else:
+        r = client.post("/api/products/scan", json={"barcode": "4000000000001"}, headers=H)
+    assert r.json()["lookup"] == "found"
+    assert written[0]
+
+
 def test_failed_lookups_log_no_barcode(logged_in, fake_off, caplog):
     caplog.set_level("WARNING", logger="buybutler")
     fake_off.status = 503
