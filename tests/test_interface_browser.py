@@ -79,3 +79,53 @@ def test_a_new_list_is_not_sent_again_after_a_lost_answer(page, api):  # noqa: F
     for x in lists:
         api.request("DELETE", f"/api/lists/{x['id']}", json={"confirm_name": x["name"]})
     assert len(lists) == 1
+
+
+TWICE = "(form) => { form.requestSubmit(); form.requestSubmit(); }"
+
+
+def test_a_second_tap_on_save_is_no_second_record(page, api):  # noqa: F811
+    p = product(api)
+    slow(page, f"/api/products/{p['id']}", 300)
+
+    visit(page, f"#/product/{p['id']}/rate", "#view-rate")
+    page.check("#rate-form [name=buy_again][value='1']", force=True)
+    page.eval_on_selector("#rate-form", TWICE)
+    page.wait_for_function("(hash) => location.hash === hash", arg=f"#/product/{p['id']}")
+    # Saved, but the form shows until the product page is loaded.
+    page.eval_on_selector("#rate-form", TWICE)
+    page.wait_for_selector("#view-product")
+
+    visit(page, f"#/product/{p['id']}/price", "#view-price")
+    page.fill("#price-form [name=price]", "2.49")
+    page.eval_on_selector("#price-form", TWICE)
+    page.wait_for_selector("#view-product")
+
+    visit(page, "#/new", "#view-product-form")
+    page.fill("#product-form [name=name]", "Oat milk")
+    page.eval_on_selector("#product-form", TWICE)
+    page.wait_for_selector("#view-rate")
+
+    visit(page, "#/shop", "#view-shop")
+    page.fill("#shop-add [name=q]", "Candles")
+    page.eval_on_selector("#shop-add", TWICE)
+    page.wait_for_selector("#shop-open .shop-item")
+    page.evaluate("async () => { await new Promise((r) => setTimeout(r, 300)); await shopChain; }")
+
+    saved = api.get(f"/api/products/{p['id']}").json()
+    assert (len(saved["ratings"]), len(saved["prices"])) == (1, 1)
+    assert sorted(x["name"] for x in products(api)) == ["Oat milk", "Rye bread"]
+    assert [i["name"] for i in items(api)] == ["Candles"]
+
+
+def test_a_refused_form_can_be_saved_again(page, api):  # noqa: F811
+    p = product(api)
+    visit(page, f"#/product/{p['id']}/price", "#view-price")
+    page.fill("#price-form [name=price]", "2.49")
+    page.fill("#price-form [name=quantity]", "500")
+    page.click("#price-form [type=submit]")
+    page.wait_for_selector("#pr-message.is-error")
+    page.fill("#price-form [name=unit]", "g")
+    page.click("#price-form [type=submit]")
+    page.wait_for_selector("#view-product")
+    assert len(api.get(f"/api/products/{p['id']}").json()["prices"]) == 1

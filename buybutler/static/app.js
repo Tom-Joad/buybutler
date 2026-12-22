@@ -770,6 +770,7 @@ function show(id, nav) {
   // Secrets shown once (a new access key, recovery codes, the authenticator
   // key) don't stay in the page once the account is left.
   if (id !== "view-account") forgetSecrets();
+  saving.clear();
   for (const v of views) v.hidden = v.id !== id;
   $("#bar").hidden = id === "view-login";
   $("#listbar").hidden = id === "view-login" || !state.lists || state.lists.length === 0;
@@ -778,6 +779,25 @@ function show(id, nav) {
     else a.removeAttribute("aria-current");
   }
   window.scrollTo(0, 0);
+}
+
+// Forms being saved. A second tap meanwhile does nothing, also while the
+// next page is still loading: a form is free again when a view is shown, or
+// when it stays open (a value to correct).
+const saving = new Set();
+
+function onSubmit(form, handler) {
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (saving.has(form)) return;
+    saving.add(form);
+    const { hash } = location;
+    try {
+      await handler(ev);
+    } finally {
+      if (location.hash === hash) saving.delete(form);
+    }
+  });
 }
 
 async function route() {
@@ -986,8 +1006,7 @@ async function showManage() {
   );
 }
 
-$("#new-list-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#new-list-form"), async (ev) => {
   const form = ev.currentTarget;
   try {
     // Not repeated: a list has no client_id, so a lost answer would leave two.
@@ -1813,8 +1832,7 @@ $("#shop-add").q.addEventListener("input", (ev) => {
 });
 
 // Enter: a product with exactly this name, otherwise the text.
-$("#shop-add").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#shop-add"), async (ev) => {
   const form = ev.currentTarget;
   const q = form.q.value.trim();
   if (!q) return;
@@ -2707,8 +2725,7 @@ async function showProductForm(id, barcode) {
   form.name.focus();
 }
 
-$("#product-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#product-form"), async (ev) => {
   const form = ev.currentTarget;
   const msg = $("#pf-message");
   const body = {
@@ -2870,8 +2887,7 @@ async function showRateForm(productId, ratingId, pendingJobId = null) {
   renderStars();
 }
 
-$("#rate-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#rate-form"), async (ev) => {
   const form = ev.currentTarget;
   const msg = $("#r-message");
   const choice = form.querySelector("[name=buy_again]:checked");
@@ -2993,8 +3009,7 @@ async function showPriceForm(productId, priceId) {
   form.price.focus();
 }
 
-$("#price-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#price-form"), async (ev) => {
   const form = ev.currentTarget;
   const msg = $("#pr-message");
   try {
