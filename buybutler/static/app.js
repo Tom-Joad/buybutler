@@ -2842,6 +2842,7 @@ onSubmit($("#product-form"), async (ev) => {
 // ---- Rating form ------------------------------------------------------------
 
 let chosenStars = null;
+let pendingProduct = null; // the step that creates the product being rated, while it waits in the outbox
 
 function renderStars() {
   const row = $("#r-stars");
@@ -2878,7 +2879,8 @@ async function showRateForm(productId, ratingId, pendingJobId = null) {
       return go("#/scan");
     }
     state.holdJob = job.id;
-    const body = job.steps[0].body;
+    pendingProduct = { ...job.steps[0] };
+    const { body } = pendingProduct;
     p = { id: null, name: body.name, quantity: body.quantity, price: null, rating: null, ratings: [] };
     form.dataset.pending = job.id;
   } else {
@@ -2945,6 +2947,7 @@ onSubmit($("#rate-form"), async (ev) => {
     rated_on: form.rated_on.value || today(),
   };
   const file = form.photo.files[0];
+  let job = null;
   try {
     if (form.dataset.rating) {
       if (chosenStars === null) body.clear_stars = true;
@@ -2963,7 +2966,7 @@ onSubmit($("#rate-form"), async (ev) => {
 
     if (form.dataset.pending) {
       // Added to the product's job; both go out together, later.
-      const job = await Outbox.get(form.dataset.pending);
+      job = await Outbox.get(form.dataset.pending);
       if (job) {
         job.steps.push({ ref: "rating", method: "POST", path: "/api/products/{product}/ratings", body });
         if (photo) job.steps.push(photo);
@@ -2978,8 +2981,12 @@ onSubmit($("#rate-form"), async (ev) => {
     }
 
     showInfo(msg, t("common.saving"));
-    const job = newJob(t("job.rating", { name: state.product.name }), [
-      { ref: "rating", method: "POST", path: `/api/products/${form.dataset.product}/ratings`, body },
+    // Another tab sent the product meanwhile: the same request again (its
+    // client_id) answers with the product it created.
+    const product = form.dataset.pending ? { ...pendingProduct } : null;
+    job = newJob(t("job.rating", { name: state.product.name }), [
+      product,
+      { ref: "rating", method: "POST", path: `/api/products/${product ? "{product}" : form.dataset.product}/ratings`, body },
       photo,
     ]);
     if ((await submitJob(job)) === "queued") {
@@ -2987,11 +2994,11 @@ onSubmit($("#rate-form"), async (ev) => {
       go("#/scan");
       return;
     }
-    go(`#/product/${form.dataset.product}`);
+    go(`#/product/${product ? product.id : form.dataset.product}`);
   } catch (err) {
-    if (err.partial) {
+    if (err.partial && job.steps.some((s) => s.ref === "rating" && s.done)) {
       flash(t("rate.photo_failed", { error: err.message }), true);
-      go(`#/product/${form.dataset.product}`);
+      go(`#/product/${form.dataset.product || stepId("product", job)}`);
       return;
     }
     showError(msg, err);

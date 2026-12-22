@@ -191,3 +191,22 @@ def test_to_the_shopping_list_says_when_it_failed(page, api):  # noqa: F811
     page.context.set_offline(False)
     assert sent(page) == []
     assert [i["product_id"] for i in items(api)] == [p["id"]]
+
+
+def test_rating_a_product_that_another_tab_sent(page, api):  # noqa: F811
+    other = page.context.new_page()
+    other.goto("/#/shop")
+    other.wait_for_function("() => state.user && state.listId")
+    visit(page, "#/new", "#view-product-form")
+    page.context.set_offline(True)
+    page.fill("#product-form [name=name]", "Oat milk")
+    page.click("#product-form [type=submit]")
+    page.wait_for_selector("#view-rate")
+    page.context.set_offline(False)
+    assert sent(other) == []
+    assert page.evaluate("location.hash").startswith("#/pending/")
+    page.check("#rate-form [name=buy_again][value='1']", force=True)
+    page.click("#rate-form [type=submit]")
+    page.wait_for_selector("#view-product")
+    assert [(p["name"], p["rating_count"]) for p in products(api)] == [("Oat milk", 1)]
+    other.close()
