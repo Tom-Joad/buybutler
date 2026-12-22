@@ -209,6 +209,38 @@ def test_every_change_to_a_list_marks_it(logged_in, settings):
     assert marked("renamed")["name"] == "Zuhause"
 
 
+def test_a_renamed_list_marks_its_products(logged_in, settings):
+    p = make_product(logged_in)
+    other = other_user_with_list(logged_in, settings)
+    theirs = make_product(other, name="Theirs")
+    run(settings)
+    logged_in.patch("/api/lists/1", json={"name": "Home"}, headers=H)
+    assert pending(settings) == ([], [1])  # the same name: nothing in the products changes
+    logged_in.patch("/api/lists/1", json={"name": "Daheim"}, headers=H)
+    assert pending(settings) == ([p["id"]], [1])
+    run(settings)
+    assert header(product_file(settings, p["id"]))["list"] == "Daheim"
+    assert header(product_file(settings, theirs["id"]))["list"] == "other's list"
+
+
+def test_products_of_a_list_renamed_before_are_put_right(tmp_path, settings):
+    """Schema 10 (1.4.19), exported, with a list name the files don't show."""
+    conn = sqlite3.connect(settings.database)
+    for version in range(10):
+        conn.executescript("BEGIN;" + db.MIGRATIONS[version] + f"PRAGMA user_version = {version + 1}; COMMIT;")
+    now = db.now()
+    conn.execute("INSERT INTO lists (id, name, created_at, updated_at) VALUES (1, 'New', ?, ?)", (now, now))
+    conn.execute("INSERT INTO products (id, list_id, name, created_at, updated_at) VALUES (1, 1, 'Rye', ?, ?)",
+                 (now, now))
+    conn.execute("UPDATE lists SET exported_rev = export_rev")
+    conn.execute("UPDATE products SET exported_rev = export_rev")
+    conn.commit()
+    conn.close()
+    assert db.migrate(settings.database) == (10, len(db.MIGRATIONS))
+    run(settings)
+    assert header(product_file(settings, 1))["list"] == "New"
+
+
 def test_shopping_and_logins_mark_nothing(logged_in, settings):
     p = make_product(logged_in)
     run(settings)
@@ -414,6 +446,39 @@ def test_a_number_given_again_gets_a_fresh_folder(logged_in, settings):
     assert [d.name.rsplit("-", 2)[0] for d in settings.trash.iterdir()] == [f"{old['id']}-old"]
 
 
+@pytest.mark.parametrize("what", ["product", "list"])
+def test_a_number_given_again_during_a_run_keeps_its_files(logged_in, settings, monkeypatch, what):
+    lid = logged_in.post("/api/lists", json={"name": "Old"}, headers=H).json()["id"]
+    h = H | {"X-Buybutler-List": str(lid)}
+    old = logged_in.post("/api/products", json={"name": "Old"}, headers=h).json()
+    run(settings)
+    rate(logged_in, old["id"])  # so the run looks at it
+    new = {}
+    place = export.Export._place
+
+    def meanwhile(self, *args):
+        # After the run has read what was deleted, before it reads products.
+        if not new:
+            if what == "list":
+                assert logged_in.request("DELETE", f"/api/lists/{lid}", json={"confirm_name": "Old"},
+                                         headers=H).status_code == 204
+                assert logged_in.post("/api/lists", json={"name": "New"}, headers=H).json()["id"] == lid
+            else:
+                assert logged_in.delete(f"/api/products/{old['id']}", headers=H).status_code == 204
+            new.update(logged_in.post("/api/products", json={"name": "New"}, headers=h).json())
+        return place(self, *args)
+
+    monkeypatch.setattr(export.Export, "_place", meanwhile)
+    run(settings)
+    assert new["id"] == old["id"]
+    run(settings)
+    assert pending(settings) == ([], [])
+    assert header(product_file(settings, new["id"]))["name"] == "New"
+    logged_in.patch(f"/api/products/{new['id']}", json={"name": "Newer"}, headers=H)
+    run(settings)
+    assert header(product_file(settings, new["id"]))["name"] == "Newer"
+
+
 def test_deleted_before_it_was_ever_written(logged_in, settings):
     p = make_product(logged_in)
     logged_in.delete(f"/api/products/{p['id']}", headers=H)
@@ -434,6 +499,26 @@ def test_the_trash_is_emptied_after_the_days_set(settings):
     assert (settings.trash / "not-ours").is_dir()
     (settings.trash / "7-old-20200101-120000").mkdir()
     assert export.Export(dataclasses.replace(settings, trash_days=0)).empty_trash() == 0
+
+
+def test_the_running_app_empties_the_trash_without_a_change(settings, monkeypatch):
+    monkeypatch.setattr(export, "_TRASH_SECONDS", 0.05)
+    exporter = export.Exporter(dataclasses.replace(settings, export=True, export_seconds=0))
+    db.migrate(settings.database)
+    exporter.start()
+    try:
+        # Not there at the start yet.
+        deadline = time.monotonic() + 5
+        while not (settings.export_dir / "FORMAT.md").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.2)
+        old = settings.trash / "7-old-20200101-120000"
+        old.mkdir(parents=True)
+        while old.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not old.exists()
+    finally:
+        exporter.stop()
 
 
 # ---- start, commands, switch -------------------------------------------------
@@ -550,3 +635,15 @@ def test_files_follow_the_umask(logged_in, settings, monkeypatch):
     monkeypatch.setattr(files, "MODE", 0o664)
     run(settings)
     assert product_file(settings, p["id"]).stat().st_mode & 0o777 == 0o664
+
+
+def test_a_failed_export_logs_no_name(logged_in, settings, monkeypatch, caplog):
+    make_product(logged_in, name="Secret chocolate")
+    monkeypatch.setattr(files.os, "replace", lambda src, dst: (_ for _ in ()).throw(
+        PermissionError(13, "Permission denied", str(src), None, str(dst))))
+    export.Exporter(settings)._once()
+    failed = [r for r in caplog.records if r.getMessage() == "export_failed"]
+    assert [(r.error, r.errno) for r in failed] == [("PermissionError", 13)]
+    from buybutler.logging_setup import JsonFormatter
+    text = " ".join(JsonFormatter().format(r) for r in caplog.records)
+    assert "chocolate" not in text and "home" not in text

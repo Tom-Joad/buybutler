@@ -340,6 +340,17 @@ MIGRATIONS: list[str] = [
     ALTER TABLE ratings ADD COLUMN user_name TEXT NOT NULL DEFAULT '';
     ALTER TABLE prices ADD COLUMN user_name TEXT NOT NULL DEFAULT '';
     """,
+    # 11: product.md names its list, so a renamed list marks its products
+    # for the readable copy. All products are marked once, for lists renamed
+    # before; only files that differ are written.
+    """
+    CREATE TRIGGER export_lists_rename AFTER UPDATE OF name ON lists
+    WHEN NEW.name <> OLD.name
+    BEGIN
+        UPDATE products SET export_rev = export_rev + 1 WHERE list_id = NEW.id;
+    END;
+    UPDATE products SET export_rev = export_rev + 1;
+    """,
 ]
 
 

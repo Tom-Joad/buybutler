@@ -40,6 +40,8 @@ _SPELLED = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 _UNSAFE = re.compile("[\x7f-\x9f  \ud800-\udfff﻿￾￿]")
 # Products read, rendered and written per read transaction.
 _CHUNK = 500
+# How often the running app looks for folders to remove from the trash.
+_TRASH_SECONDS = 86400
 
 
 def _quoted(value: str) -> str:
@@ -182,6 +184,13 @@ class Export:
         # Lists before products, so a deleted list goes as one folder with
         # its products in it.
         gone = conn.execute("SELECT id, kind, record_id FROM export_gone ORDER BY id").fetchall()
+        # When the ID was given again during the last run, the folder moved
+        # away here may be the new record's: it is written once more.
+        with conn:
+            for row in gone:
+                column = "id" if row["kind"] == "product" else "list_id"
+                conn.execute(f"UPDATE products SET exported_rev = 0 WHERE exported_rev <> 0 AND {column} = ?",
+                             (row["record_id"],))
         for row in sorted(gone, key=lambda r: r["kind"] != "list"):
             if row["kind"] == "list":
                 path = list_dirs.pop(row["record_id"], None)
@@ -340,6 +349,7 @@ class Exporter:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._emptied = 0.0  # when the trash was last looked through
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="export", daemon=True)
@@ -358,7 +368,8 @@ class Exporter:
     def _loop(self) -> None:
         self._once(start=True)
         while True:
-            self._wake.wait()
+            # Also without a change: the trash is emptied day by day.
+            self._wake.wait(_TRASH_SECONDS)
             if self._stop.wait(self.delay):
                 return
             self._wake.clear()
@@ -369,12 +380,16 @@ class Exporter:
         try:
             if start:
                 self.export.prepare()
+            if start or began - self._emptied >= _TRASH_SECONDS:
+                self._emptied = began
                 trashed = self.export.empty_trash()
                 if trashed:
                     log.info("trash_emptied", extra={"removed": trashed})
             done = self.export.run(check=start)
-        except Exception:  # noqa: BLE001  (the next run tries again)
-            log.exception("export_failed")
+        except Exception as exc:  # noqa: BLE001  (the next run tries again)
+            # Not the message: it can hold a path, and with it the name of a
+            # product or list.
+            log.error("export_failed", extra={"error": type(exc).__name__, "errno": getattr(exc, "errno", None)})
             return
         if any(done.values()):
             log.info("export_written", extra={**done, "seconds": round(time.monotonic() - began, 2)})

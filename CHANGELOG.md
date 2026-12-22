@@ -6,6 +6,52 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [1.5.0] - 2026-12-22
+
+### Security
+- Logging out without a connection no longer looks as if it had worked. The
+  page showed the login although the session stayed valid; it now says that
+  the server was not reached and stays logged in.
+- A failed export (`export_failed`) logs only the kind of error. The path in
+  the message could contain the name of a product or list.
+- Changing a password also ends logins that were waiting for the second step.
+
+### Fixed
+- A second tap on Save (rating, price, product, shopping item, new list) no
+  longer stores the entry twice.
+- An answer that is cut off, or comes from a Wi-Fi login page, no longer
+  counts as saved. The entry waits on the phone and is sent again.
+- Creating a list or adding a member is sent only once, so a lost answer no
+  longer creates the list several times.
+- After an offline start, the app comes back online by itself when the server
+  answers again. A form that is being filled in keeps its content.
+- A product saved offline can be rated after another tab has sent it.
+- "To the shopping list" on a product page uses the product's own list and
+  reports success only once it is saved.
+- An open edit form on the shopping list survives live updates, updates no
+  longer stop afterwards, and reordering works while it is open.
+- "Add many" accepts the same product in a second list.
+- After a product, rating or price is changed or deleted, a scan shows the new
+  state right away.
+- The camera no longer keeps running when the page was left while it was
+  starting.
+- An older search or shopping-list answer no longer replaces a newer one, and
+  a page that was left while loading no longer opens over the current one.
+- Pictures show even when the browser's storage is full.
+- Unit prices of exactly half a cent round up: 0.45 for 144 g is 3.13 per kg,
+  not 3.12.
+- A barcode lookup no longer blocks other writes while Open Food Facts
+  answers.
+- Renaming a list updates the list name in its `product.md` files. Files left
+  with an old name are corrected once after the update.
+- A product or list that gets the ID of one deleted during an export run keeps
+  its folder.
+- The trash is emptied daily, not only when the container starts.
+
+### Changed
+- Database migration 11 adds a trigger for the readable copy. As with every
+  migration, an older version won't start on the migrated database.
+
 ## [1.4.19] - 2026-12-20
 
 ### Changed
@@ -633,6 +679,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.5.0]: https://github.com/Tom-Joad/buybutler/compare/v1.4.19...v1.5.0
 [1.4.19]: https://github.com/Tom-Joad/buybutler/compare/v1.4.18...v1.4.19
 [1.4.18]: https://github.com/Tom-Joad/buybutler/compare/v1.4.17...v1.4.18
 [1.4.17]: https://github.com/Tom-Joad/buybutler/compare/v1.4.16...v1.4.17

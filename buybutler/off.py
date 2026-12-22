@@ -142,6 +142,10 @@ class Client:
             log.debug("lookup_cached", extra={"found": found})
             return Suggestion(**data) if found and data else None
 
+        # The answer can take seconds. A write this request made already (the
+        # login's expiry, moved once an hour) must not keep every other
+        # write waiting meanwhile.
+        conn.commit()
         languages = sorted({self.language, *auth.LANGUAGES})
         fields = ",".join(
             [

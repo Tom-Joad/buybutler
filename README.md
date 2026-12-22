@@ -336,7 +336,9 @@ Without a connection:
 - new ratings, prices and products, and changes to the shopping list, wait
   on the phone and are sent when the connection is back; changing or
   deleting a product needs the connection;
-- an unknown barcode is "not known offline" and can be added by hand.
+- an unknown barcode is "not known offline" and can be added by hand;
+- logging out needs the connection: until the server has ended the session,
+  the phone stays logged in and says so.
 
 Product pictures are kept as they are viewed (the newest 300). **Logging
 out deletes the copy and the pictures from the phone.** When a new version
@@ -507,8 +509,8 @@ tests/smoke.sh buybutler:test
 ```
 
 The unit tests cover the API with a temporary database and a mocked Open
-Food Facts; `tests/test_outbox_browser.py` runs the outbox of the interface
-in Chromium (skipped when Playwright isn't installed). The smoke test needs no network: it checks the settings, the
+Food Facts; the `tests/test_*_browser.py` files run the interface in Chromium,
+such as its outbox and forms (skipped when Playwright isn't installed). The smoke test needs no network: it checks the settings, the
 switch to `PUID:PGID`, `HOME`, `TZ`, the start banner, login, a rating, the
 backup command, that data survives a restart and a re-create, and the
 ordered stop.

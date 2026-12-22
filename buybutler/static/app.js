@@ -178,22 +178,27 @@ const RETRY_DELAYS = [1000, 3000, 8000];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Sends a request with a time limit and repeats it after network errors and
-// gateway errors. Every request is safe to repeat: new records carry a
-// client_id, so the server never creates them twice.
+// gateway errors. A request that isn't safe to repeat passes retries: 0; new
+// products, ratings and prices carry a client_id, so the server never creates
+// them twice.
 async function send(method, path, payload, headers, retries) {
   for (let attempt = 0; ; attempt++) {
     if (navigator.onLine === false) throw new NetworkError();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res = null;
+    let text = "";
     try {
       res = await fetch(path, { method, headers, body: payload, credentials: "same-origin", signal: controller.signal });
+      clearTimeout(timer);
+      // The connection can also drop while the answer is still arriving.
+      text = await res.text();
     } catch {
       res = null;
     } finally {
       clearTimeout(timer);
     }
-    if (res && ![502, 503, 504].includes(res.status)) return { res, repeated: attempt > 0 };
+    if (res && ![502, 503, 504].includes(res.status)) return { res, text, repeated: attempt > 0 };
     if (attempt >= retries) throw new NetworkError();
     await sleep(RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)]);
   }
@@ -211,7 +216,7 @@ async function api(method, path, body, { retries = RETRY_DELAYS.length, list } =
     payload = JSON.stringify(body);
     headers["Content-Type"] = "application/json";
   }
-  const { res, repeated } = await send(method, path, payload, headers, retries);
+  const { res, text, repeated } = await send(method, path, payload, headers, retries);
   // A repeated delete whose first copy got through finds nothing left.
   if (method === "DELETE" && repeated && res.status === 404) return null;
   // A wrong password or code during the login is no reason to go to the login.
@@ -222,7 +227,14 @@ async function api(method, path, body, { retries = RETRY_DELAYS.length, list } =
     throw new ApiError(401, t("error.logged_out"));
   }
   if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  let data = {};
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // Not from Buybutler, such as the login page of a shop's Wi-Fi: nothing
+    // was saved there.
+    if (res.ok) throw new NetworkError();
+  }
   if (!res.ok) {
     let detail = data.detail;
     if (Array.isArray(detail)) {
@@ -248,6 +260,7 @@ const LISTS_KEY = "buybutler.lists";
 const Known = {
   copy: null, // { list_id, fetched, products } of the current list
   fetched: 0, // when the copy was last refreshed, in ms
+  run: 0, // counts the refreshes: only the newest one's answer is kept
 
   async load() {
     if (!state.listId) return null;
@@ -265,8 +278,10 @@ const Known = {
     if (!state.user || !state.listId || state.offline) return;
     if (!force && Date.now() - this.fetched < 60000 && this.copy && this.copy.list_id === state.listId) return;
     this.fetched = Date.now();
+    const run = ++this.run;
     try {
       const data = await api("GET", "/api/offline", undefined, { retries: 0 });
+      if (run !== this.run) return;
       this.copy = { list_id: data.list_id, fetched: data.generated_at, products: data.products };
       await idb("known", "readwrite", (s) => s.put(this.copy));
     } catch {
@@ -586,20 +601,50 @@ async function updateOutboxBadge() {
   if (!$("#view-account").hidden) renderOutbox(jobs);
 }
 
-window.addEventListener("online", () => {
-  // Started offline: check the session and load fresh data now.
-  if (state.offline) {
+// Started offline: check the session and load fresh data once the server
+// answers. Asked from time to time, as the browser reports only its own
+// network, not a server that was away.
+let goingOnline = false;
+
+async function goOnline() {
+  if (!state.offline || goingOnline || document.hidden) return;
+  goingOnline = true;
+  try {
+    state.user = await api("GET", "/api/session", undefined, { retries: 0 });
+    rememberUser(state.user);
+    await loadLists();
+    state.offline = false;
+  } catch (err) {
+    if (err.status !== 401) return; // still away
     state.offline = false;
     state.user = null;
     state.lists = null;
     route();
+    return;
+  } finally {
+    goingOnline = false;
   }
+  await useLanguage(wantedLanguage());
+  $("#offline-bar").hidden = true;
+  // A form being filled in stays as it is; the next page is loaded afresh.
+  const typing = shop.editing || ["#view-product-form", "#view-rate", "#view-price"].some((id) => !$(id).hidden);
+  if (!typing) route();
+  else syncOutbox();
+}
+
+window.addEventListener("online", () => {
+  goOnline();
   syncOutbox();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) syncOutbox();
+  if (document.hidden) return;
+  goOnline();
+  syncOutbox();
 });
-setInterval(syncOutbox, 30000);
+setInterval(() => {
+  goOnline();
+  syncOutbox();
+}, 30000);
 
 function flash(text, error = false) {
   state.flash = { text, error };
@@ -758,6 +803,7 @@ function show(id, nav) {
   // Secrets shown once (a new access key, recovery codes, the authenticator
   // key) don't stay in the page once the account is left.
   if (id !== "view-account") forgetSecrets();
+  saving.clear();
   for (const v of views) v.hidden = v.id !== id;
   $("#bar").hidden = id === "view-login";
   $("#listbar").hidden = id === "view-login" || !state.lists || state.lists.length === 0;
@@ -768,8 +814,28 @@ function show(id, nav) {
   window.scrollTo(0, 0);
 }
 
+// Forms being saved. A second tap meanwhile does nothing, also while the
+// next page is still loading: a form is free again when a view is shown, or
+// when it stays open (a value to correct).
+const saving = new Set();
+
+function onSubmit(form, handler) {
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (saving.has(form)) return;
+    saving.add(form);
+    const { hash } = location;
+    try {
+      await handler(ev);
+    } finally {
+      if (location.hash === hash) saving.delete(form);
+    }
+  });
+}
+
 async function route() {
-  const [path, query] = location.hash.replace(/^#/, "").split("?");
+  const { hash } = location;
+  const [path, query] = hash.replace(/^#/, "").split("?");
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
 
@@ -822,6 +888,8 @@ async function route() {
       state.listId = storedListId();
     }
   }
+  // The user went on meanwhile; that page has its own route().
+  if (location.hash !== hash) return;
   if (state.user && state.lists && state.lists.length === 0 && state.listId === null
       && !["manage", "account", "login"].includes(parts[0])) {
     flash(t("scan.first_list"));
@@ -861,7 +929,7 @@ async function route() {
         return showScan();
     }
   } catch (err) {
-    if (err.status === 401) return;
+    if (err.status === 401 || location.hash !== hash) return;
     show("view-scan", "scan");
     showError($("#scan-message"), err);
   }
@@ -951,6 +1019,7 @@ $("#list-select").addEventListener("change", (ev) => {
 
 async function showManage() {
   await loadLists();
+  if (location.hash.split("?")[0] !== "#/manage") return; // the user moved on meanwhile
   show("view-manage", "lists");
   showInfo($("#m-message"), "");
   takeFlash($("#m-message"));
@@ -974,11 +1043,11 @@ async function showManage() {
   );
 }
 
-$("#new-list-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#new-list-form"), async (ev) => {
   const form = ev.currentTarget;
   try {
-    const created = await api("POST", "/api/lists", { name: form.name.value });
+    // Not repeated: a list has no client_id, so a lost answer would leave two.
+    const created = await api("POST", "/api/lists", { name: form.name.value }, { retries: 0 });
     setList(created.id);
     await showManage();
     showInfo($("#m-message"), t("lists.created", { name: created.name }));
@@ -992,6 +1061,7 @@ async function showListDetail(id) {
   const list = state.lists.find((l) => l.id === id);
   if (!list) throw new ApiError(404, "list not found");
   const { members } = await api("GET", `/api/lists/${id}/members`);
+  if (location.hash.split("?")[0] !== `#/manage/${id}`) return; // the user moved on meanwhile
   show("view-list", "lists");
   const owner = list.role === "owner";
   showInfo($("#l1-message"), "");
@@ -1067,7 +1137,8 @@ $("#member-form").addEventListener("submit", async (ev) => {
   const id = Number($("#view-list").dataset.list);
   const name = form.username.value.trim();
   try {
-    await api("POST", `/api/lists/${id}/members`, { username: name, role: form.role.value });
+    // Not repeated: after a lost answer the user would be "a member already".
+    await api("POST", `/api/lists/${id}/members`, { username: name, role: form.role.value }, { retries: 0 });
     await showListDetail(id);
     showInfo($("#l1-message"), t("lists.member_added", { name }));
   } catch (err) {
@@ -1274,6 +1345,7 @@ function showAccount() {
   renderLanguageChoice();
   $("#password-form").reset();
   showInfo($("#a-message"), "");
+  showInfo($("#logout-message"), "");
   updateOutboxBadge();
   showSecurity();
   showTokens();
@@ -1452,20 +1524,26 @@ function overlay(items, jobs, store) {
   return items;
 }
 
+let shopLoads = 0; // counts the fetches: an older answer never replaces a newer one
+
 async function loadShop() {
+  const run = ++shopLoads;
   const store = shopStore();
   let data;
   try {
     if (state.offline) throw new NetworkError();
     data = await api("GET", `/api/shopping?store=${encodeURIComponent(store)}`, undefined, { retries: 0 });
+    if (run !== shopLoads) return;
     idb("shopping", "readwrite", (s) => s.put(data)).catch(() => {});
   } catch (err) {
+    if (run !== shopLoads) return;
     if (!err.offline) throw err;
     data = await idb("shopping", "readonly", (s) => s.get(state.listId)).catch(() => null);
     if (!data) throw err;
     // The positions saved were those of the store chosen then.
     if (!sameStore(data.store, store)) data = { ...data, items: data.items.map((i) => ({ ...i, position: null })) };
   }
+  if (run !== shopLoads) return;
   shop.data = data;
   renderShop();
 }
@@ -1503,6 +1581,10 @@ async function renderShop() {
   elsewhere.sort((a, b) => a.store.localeCompare(b.store) || byPlace(a, b));
   const done = items.filter((i) => i.checked).sort((a, b) => (b.checked_at || "").localeCompare(a.checked_at || ""));
 
+  // An open edit form moves on to the new row of its item, as it is.
+  const form = shop.editing && $("#view-shop .shop-edit");
+  const focused = form && form.contains(document.activeElement) ? document.activeElement : null;
+
   $("#shop-add").hidden = !editable;
   $("#shop-scan").hidden = !editable;
   $("#shop-open").replaceChildren(...here.map((i) => shopRow(i, editable, true)));
@@ -1514,6 +1596,15 @@ async function renderShop() {
   $("#shop-done-title").hidden = done.length === 0;
   $("#shop-done").replaceChildren(...done.map((i) => shopRow(i, editable, false)));
   $("#shop-clear").hidden = !editable || done.length === 0;
+
+  if (!form) return;
+  const row = [...document.querySelectorAll(".shop-item")].find((li) => li.dataset.id === shop.editing);
+  if (!row || !editable) {
+    shop.editing = null; // removed by another phone
+    return;
+  }
+  row.after(form);
+  if (focused) focused.focus();
 }
 
 function shopRow(item, editable, draggable) {
@@ -1589,11 +1680,12 @@ function shopChange(item, changes, label) {
 
 // Shown at once, sent in order. When older shopping changes still wait on
 // the phone, this one waits behind them (an item added offline must exist
-// before it can be ticked).
+// before it can be ticked). Resolves to what became of it: { queued, error }.
 function shopSend(label, step) {
   const job = newJob(label, [{ ref: "shop", list: state.listId, ...step }]);
   shop.inFlight++;
   shop.local.push(job);
+  const outcome = { queued: false, error: null };
   shopChain = shopChain.then(async () => {
     try {
       const waiting = (await Outbox.all().catch(() => [])).some((j) => j.steps.some((s) => !s.done
@@ -1602,10 +1694,12 @@ function shopSend(label, step) {
         await Outbox.put(job).catch(() => {});
         updateOutboxBadge();
         syncOutbox();
+        outcome.queued = true;
         return;
       }
-      await submitJob(job);
+      outcome.queued = (await submitJob(job)) === "queued";
     } catch (err) {
+      outcome.error = err;
       showError($("#shop-message"), err);
     } finally {
       shop.inFlight--;
@@ -1614,6 +1708,7 @@ function shopSend(label, step) {
     if (!$("#view-shop").hidden && !state.offline) await loadShop().catch(() => {});
   });
   renderShop();
+  return shopChain.then(() => outcome);
 }
 
 // The item as the shopping list shows it until the server has it. A product
@@ -1636,7 +1731,11 @@ function addToShopping({ product, text, quantity = "" }) {
   if (product) body.product_id = product.id;
   else body.text = text;
   const local = shopItemLocal(clientId, { product, text, quantity });
-  shopSend(t("job.shopping", { name: local.name }), { method: "POST", path: "/api/shopping", body, local });
+  return shopSend(t("job.shopping", { name: local.name }), {
+    method: "POST", path: "/api/shopping", body, local,
+    // A product page can be open while another list is chosen.
+    list: (product && product.list_id) || state.listId,
+  });
 }
 
 // "2x" becomes "3x"; anything else that isn't a count gets one in front.
@@ -1725,7 +1824,8 @@ function startDrag(ev, li) {
     window.removeEventListener("pointercancel", end);
     li.classList.remove("is-dragging");
     shop.dragging = false;
-    const keys = [...list.children].map((row) => row.dataset.key);
+    // Only the items: an open edit form sits between them.
+    const keys = [...list.querySelectorAll(".shop-item")].map((row) => row.dataset.key);
     shopSend(t("job.order"), { method: "PUT", path: "/api/shopping/order", body: { store: shopStore(), keys } });
   };
   window.addEventListener("pointermove", move, { passive: false });
@@ -1799,8 +1899,7 @@ $("#shop-add").q.addEventListener("input", (ev) => {
 });
 
 // Enter: a product with exactly this name, otherwise the text.
-$("#shop-add").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#shop-add"), async (ev) => {
   const form = ev.currentTarget;
   const q = form.q.value.trim();
   if (!q) return;
@@ -1890,11 +1989,15 @@ $("#shop-scan-more").addEventListener("click", () => {
   shopNote(t("shop.quantity_now", { name: item.name, quantity: item.quantity }), item);
 });
 
-$("#p-shop").addEventListener("click", () => {
+$("#p-shop").addEventListener("click", async () => {
   const p = state.product;
   if (!p || !shoppingOk(p)) return;
-  addToShopping({ product: p });
-  showInfo($("#p-message"), t("product.on_shopping", { name: p.name }));
+  const msg = $("#p-message");
+  showInfo(msg, t("common.saving"));
+  const { queued, error } = await addToShopping({ product: p });
+  if (!state.product || state.product.id !== p.id) return; // another product meanwhile
+  if (error) showError(msg, error);
+  else showInfo(msg, queued ? t("error.queued") : t("product.on_shopping", { name: p.name }));
 });
 
 // ---- Two-factor login (account) -------------------------------------------
@@ -2233,7 +2336,14 @@ $("#password-form").addEventListener("submit", async (ev) => {
 });
 
 $("#logout").addEventListener("click", async () => {
-  await api("DELETE", "/api/session").catch(() => {});
+  try {
+    await api("DELETE", "/api/session", undefined, { retries: 0 });
+  } catch (err) {
+    // The page can't delete the session's cookie itself: without the
+    // server's answer this phone is still logged in, and says so.
+    showError($("#logout-message"), err);
+    return;
+  }
   await forgetOffline();
   state.user = null;
   state.lists = null;
@@ -2304,6 +2414,7 @@ async function startCamera(target = SCANNERS.scan) {
   if (camera && camera.target === target) return;
   stopCamera();
   const msg = $(target.msg);
+  const { hash } = location;
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -2314,12 +2425,20 @@ async function startCamera(target = SCANNERS.scan) {
     showError(msg, new Error(t("camera.no_access")));
     return;
   }
-  if (camera) stopCamera(); // a second tap while the first was waiting for access
   const video = $(target.video);
+  // Left while waiting for access: nobody would see that the camera is on.
+  if (location.hash !== hash || document.hidden || video.closest(".view").hidden) {
+    for (const track of stream.getTracks()) track.stop();
+    return;
+  }
+  if (camera) stopCamera(); // a second tap while the first was waiting for access
+  // Set before the picture starts, so stopCamera() reaches it from here on.
+  const mine = { stream, busy: false, timer: null, target, last: null };
+  camera = mine;
   if (target.frame) $(target.frame).hidden = false;
   video.srcObject = stream;
   await video.play().catch(() => {});
-  camera = { stream, busy: false, timer: null, target, last: null };
+  if (camera !== mine) return;
   $(target.start).hidden = true;
   $(target.stop).hidden = false;
   $(target.state).textContent = t("camera.point");
@@ -2403,7 +2522,7 @@ $("#manual-form").addEventListener("submit", async (ev) => {
 
 const bulk = {
   pending: null, // the barcode waiting for OK or Skip
-  items: [], // { code, name, status, productId }, newest first
+  items: [], // { list, code, name, status, productId }, newest first
 };
 let bulkChain = Promise.resolve();
 
@@ -2411,7 +2530,7 @@ const bulkOn = () => $("#bulk-on").checked && canEdit();
 
 async function bulkScanned(code) {
   if (bulk.pending) return; // one card at a time
-  const seen = bulk.items.find((i) => i.code === code);
+  const seen = bulk.items.find((i) => i.code === code && i.list === state.listId);
   if (seen) {
     showInfo($("#scan-message"), t("bulk.in_round", { name: seen.name || code }));
     return;
@@ -2419,7 +2538,7 @@ async function bulkScanned(code) {
   showInfo($("#scan-message"), "");
   const known = await Known.byBarcode(code);
   if (known) {
-    bulk.items.unshift({ code, name: known.name, status: "known", productId: known.id });
+    bulk.items.unshift({ list: state.listId, code, name: known.name, status: "known", productId: known.id });
     renderBulk();
     return;
   }
@@ -2433,7 +2552,7 @@ function bulkSend(code) {
     ref: "product", method: "POST", path: "/api/products/scan", body: { client_id: clientId, barcode: code },
     list: state.listId, keep: true,
   }]);
-  const item = { code, name: "", status: "sending", productId: null };
+  const item = { list: state.listId, code, name: "", status: "sending", productId: null };
   bulk.items.unshift(item);
   renderBulk();
   // One after the other: the server looks each up in Open Food Facts.
@@ -2523,6 +2642,7 @@ async function lookup(barcode) {
 
 async function showProduct(id) {
   const known = await Known.byId(id);
+  if (location.hash.split("?")[0] !== `#/product/${id}`) return; // the user moved on meanwhile
   // Started offline, the bar at the top says so already.
   if (known) renderProduct({ ...known, ratings: null, prices: null }, "");
   if (state.offline && known) return;
@@ -2536,7 +2656,7 @@ async function showProduct(id) {
     }
     throw err;
   }
-  if (location.hash.split("?")[0] !== `#/product/${id}`) return; // the user moved on meanwhile
+  if (location.hash.split("?")[0] !== `#/product/${id}`) return;
   renderProduct(p, null);
 }
 
@@ -2644,6 +2764,7 @@ $("#p-delete").addEventListener("click", async () => {
   if (!p || !confirm(t("product.delete_confirm", { name: p.name }))) return;
   try {
     await api("DELETE", `/api/products/${p.id}`);
+    Known.refresh(true);
     go("#/lists");
   } catch (err) {
     showError($("#p-message"), err);
@@ -2653,7 +2774,9 @@ $("#p-delete").addEventListener("click", async () => {
 // ---- Product form -----------------------------------------------------------
 
 async function showProductForm(id, barcode) {
+  const { hash } = location;
   await loadFacets();
+  if (location.hash !== hash) return; // the user moved on meanwhile
   const form = $("#product-form");
   form.reset();
   showInfo($("#pf-message"), "");
@@ -2663,6 +2786,7 @@ async function showProductForm(id, barcode) {
 
   if (id) {
     const p = await api("GET", `/api/products/${id}`);
+    if (location.hash !== hash) return;
     state.product = p;
     show("view-product-form", "lists");
     $("#pf-title").textContent = t("form.edit_product");
@@ -2693,8 +2817,7 @@ async function showProductForm(id, barcode) {
   form.name.focus();
 }
 
-$("#product-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#product-form"), async (ev) => {
   const form = ev.currentTarget;
   const msg = $("#pf-message");
   const body = {
@@ -2714,6 +2837,7 @@ $("#product-form").addEventListener("submit", async (ev) => {
         showInfo(msg, t("form.uploading_picture"));
         p = await api("PUT", `/api/products/${p.id}/image`, await shrink(file));
       }
+      Known.refresh(true);
       go(`#/product/${p.id}`);
       return;
     }
@@ -2769,6 +2893,7 @@ $("#product-form").addEventListener("submit", async (ev) => {
 // ---- Rating form ------------------------------------------------------------
 
 let chosenStars = null;
+let pendingProduct = null; // the step that creates the product being rated, while it waits in the outbox
 
 function renderStars() {
   const row = $("#r-stars");
@@ -2793,19 +2918,22 @@ function renderStars() {
 }
 
 async function showRateForm(productId, ratingId, pendingJobId = null) {
+  const { hash } = location;
   let p;
   const form = $("#rate-form");
   delete form.dataset.pending;
   if (pendingJobId) {
     // The product exists only in the outbox so far.
     const job = await Outbox.get(pendingJobId).catch(() => null);
+    if (location.hash !== hash) return; // the user moved on meanwhile
     if (!job) {
       const sent = state.sentProducts[pendingJobId];
       if (sent) return go(`#/product/${sent}/rate`);
       return go("#/scan");
     }
     state.holdJob = job.id;
-    const body = job.steps[0].body;
+    pendingProduct = { ...job.steps[0] };
+    const { body } = pendingProduct;
     p = { id: null, name: body.name, quantity: body.quantity, price: null, rating: null, ratings: [] };
     form.dataset.pending = job.id;
   } else {
@@ -2818,6 +2946,7 @@ async function showRateForm(productId, ratingId, pendingJobId = null) {
       if (!known) throw err;
       p = { ...known, ratings: [] };
     }
+    if (location.hash !== hash) return;
   }
   state.product = p;
   show("view-rate", "scan");
@@ -2856,8 +2985,7 @@ async function showRateForm(productId, ratingId, pendingJobId = null) {
   renderStars();
 }
 
-$("#rate-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#rate-form"), async (ev) => {
   const form = ev.currentTarget;
   const msg = $("#r-message");
   const choice = form.querySelector("[name=buy_again]:checked");
@@ -2873,10 +3001,12 @@ $("#rate-form").addEventListener("submit", async (ev) => {
     rated_on: form.rated_on.value || today(),
   };
   const file = form.photo.files[0];
+  let job = null;
   try {
     if (form.dataset.rating) {
       if (chosenStars === null) body.clear_stars = true;
       const r = await api("PATCH", `/api/ratings/${form.dataset.rating}`, body);
+      Known.refresh(true);
       if (file) {
         showInfo(msg, t("rate.uploading_photo"));
         await api("PUT", `/api/ratings/${r.id}/photo`, await shrink(file));
@@ -2891,7 +3021,7 @@ $("#rate-form").addEventListener("submit", async (ev) => {
 
     if (form.dataset.pending) {
       // Added to the product's job; both go out together, later.
-      const job = await Outbox.get(form.dataset.pending);
+      job = await Outbox.get(form.dataset.pending);
       if (job) {
         job.steps.push({ ref: "rating", method: "POST", path: "/api/products/{product}/ratings", body });
         if (photo) job.steps.push(photo);
@@ -2906,8 +3036,12 @@ $("#rate-form").addEventListener("submit", async (ev) => {
     }
 
     showInfo(msg, t("common.saving"));
-    const job = newJob(t("job.rating", { name: state.product.name }), [
-      { ref: "rating", method: "POST", path: `/api/products/${form.dataset.product}/ratings`, body },
+    // Another tab sent the product meanwhile: the same request again (its
+    // client_id) answers with the product it created.
+    const product = form.dataset.pending ? { ...pendingProduct } : null;
+    job = newJob(t("job.rating", { name: state.product.name }), [
+      product,
+      { ref: "rating", method: "POST", path: `/api/products/${product ? "{product}" : form.dataset.product}/ratings`, body },
       photo,
     ]);
     if ((await submitJob(job)) === "queued") {
@@ -2915,11 +3049,11 @@ $("#rate-form").addEventListener("submit", async (ev) => {
       go("#/scan");
       return;
     }
-    go(`#/product/${form.dataset.product}`);
+    go(`#/product/${product ? product.id : form.dataset.product}`);
   } catch (err) {
-    if (err.partial) {
+    if (err.partial && job.steps.some((s) => s.ref === "rating" && s.done)) {
       flash(t("rate.photo_failed", { error: err.message }), true);
-      go(`#/product/${form.dataset.product}`);
+      go(`#/product/${form.dataset.product || stepId("product", job)}`);
       return;
     }
     showError(msg, err);
@@ -2931,6 +3065,7 @@ $("#r-delete").addEventListener("click", async () => {
   if (!form.dataset.rating || !confirm(t("rate.delete_confirm"))) return;
   try {
     await api("DELETE", `/api/ratings/${form.dataset.rating}`);
+    Known.refresh(true);
     go(`#/product/${form.dataset.product}`);
   } catch (err) {
     showError($("#r-message"), err);
@@ -2940,6 +3075,7 @@ $("#r-delete").addEventListener("click", async () => {
 // ---- Price form -------------------------------------------------------------
 
 async function showPriceForm(productId, priceId) {
+  const { hash } = location;
   await loadFacets();
   let p;
   try {
@@ -2950,6 +3086,7 @@ async function showPriceForm(productId, priceId) {
     if (!known) throw err;
     p = { ...known, prices: [] };
   }
+  if (location.hash !== hash) return; // the user moved on meanwhile
   state.product = p;
   show("view-price", "lists");
   const form = $("#price-form");
@@ -2979,8 +3116,7 @@ async function showPriceForm(productId, priceId) {
   form.price.focus();
 }
 
-$("#price-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+onSubmit($("#price-form"), async (ev) => {
   const form = ev.currentTarget;
   const msg = $("#pr-message");
   try {
@@ -2994,6 +3130,7 @@ $("#price-form").addEventListener("submit", async (ev) => {
         body.clear_quantity = true;
       }
       await api("PATCH", `/api/prices/${form.dataset.price}`, body);
+      Known.refresh(true);
     } else {
       body.client_id = uid();
       const job = newJob(t("job.price", { name: state.product.name }), [
@@ -3016,6 +3153,7 @@ $("#pr-delete").addEventListener("click", async () => {
   if (!form.dataset.price || !confirm(t("price.delete_confirm"))) return;
   try {
     await api("DELETE", `/api/prices/${form.dataset.price}`);
+    Known.refresh(true);
     go(`#/product/${form.dataset.product}`);
   } catch (err) {
     showError($("#pr-message"), err);
@@ -3058,7 +3196,10 @@ async function showLists(params) {
   await loadList();
 }
 
+let listLoads = 0; // as shopLoads, for the product list
+
 async function loadList() {
+  const run = ++listLoads;
   const form = $("#filter-form");
   for (const b of document.querySelectorAll(".tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.verdict === state.verdict));
@@ -3078,11 +3219,13 @@ async function loadList() {
     ({ products, more } = await api("GET", `/api/products?${q}`));
     if (more) note = ` · ${t("products.more")}`;
   } catch (err) {
+    if (run !== listLoads) return;
     const copy = err.offline ? await Known.load() : null;
     if (!copy) throw err;
     products = filterKnown(copy.products, Object.fromEntries(q));
     note = ` · ${offlineNote()}`;
   }
+  if (run !== listLoads) return;
   $("#l-count").textContent = `${t("count.products", { n: products.length })}${note}`;
   $("#l-items").replaceChildren(
     ...products.map((p) =>
