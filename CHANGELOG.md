@@ -679,6 +679,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.5.0]: https://github.com/Tom-Joad/buybutler/compare/v1.4.19...v1.5.0
 [1.4.19]: https://github.com/Tom-Joad/buybutler/compare/v1.4.18...v1.4.19
 [1.4.18]: https://github.com/Tom-Joad/buybutler/compare/v1.4.17...v1.4.18
 [1.4.17]: https://github.com/Tom-Joad/buybutler/compare/v1.4.16...v1.4.17
