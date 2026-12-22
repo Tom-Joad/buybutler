@@ -178,8 +178,9 @@ const RETRY_DELAYS = [1000, 3000, 8000];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Sends a request with a time limit and repeats it after network errors and
-// gateway errors. Every request is safe to repeat: new records carry a
-// client_id, so the server never creates them twice.
+// gateway errors. A request that isn't safe to repeat passes retries: 0; new
+// products, ratings and prices carry a client_id, so the server never creates
+// them twice.
 async function send(method, path, payload, headers, retries) {
   for (let attempt = 0; ; attempt++) {
     if (navigator.onLine === false) throw new NetworkError();
@@ -989,7 +990,8 @@ $("#new-list-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const form = ev.currentTarget;
   try {
-    const created = await api("POST", "/api/lists", { name: form.name.value });
+    // Not repeated: a list has no client_id, so a lost answer would leave two.
+    const created = await api("POST", "/api/lists", { name: form.name.value }, { retries: 0 });
     setList(created.id);
     await showManage();
     showInfo($("#m-message"), t("lists.created", { name: created.name }));
@@ -1078,7 +1080,8 @@ $("#member-form").addEventListener("submit", async (ev) => {
   const id = Number($("#view-list").dataset.list);
   const name = form.username.value.trim();
   try {
-    await api("POST", `/api/lists/${id}/members`, { username: name, role: form.role.value });
+    // Not repeated: after a lost answer the user would be "a member already".
+    await api("POST", `/api/lists/${id}/members`, { username: name, role: form.role.value }, { retries: 0 });
     await showListDetail(id);
     showInfo($("#l1-message"), t("lists.member_added", { name }));
   } catch (err) {

@@ -61,3 +61,21 @@ def test_an_answer_that_is_none_leaves_the_job_waiting(page, api, answer):  # no
     page.unroute("**/api/products")
     assert sent(page) == []
     assert [(p["name"], p["rating_count"]) for p in products(api)] == [("Tea", 1)]
+
+
+def test_a_new_list_is_not_sent_again_after_a_lost_answer(page, api):  # noqa: F811
+    def lose_answer(route, request):
+        if request.method != "POST":
+            return route.continue_()
+        route.fetch()
+        route.abort()
+
+    visit(page, "#/manage", "#view-manage")
+    page.route("**/api/lists", lose_answer)
+    page.fill("#new-list-form [name=name]", "Lost and found")
+    page.click("#new-list-form [type=submit]")
+    page.wait_for_selector("#m-message.is-error")
+    lists = [x for x in api.get("/api/lists").json()["lists"] if x["name"] == "Lost and found"]
+    for x in lists:
+        api.request("DELETE", f"/api/lists/{x['id']}", json={"confirm_name": x["name"]})
+    assert len(lists) == 1
