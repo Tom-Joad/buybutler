@@ -805,6 +805,9 @@ function show(id, nav) {
   // key) don't stay in the page once the account is left.
   if (id !== "view-account") forgetSecrets();
   saving.clear();
+  // Also when the scan page only shows an error (see route): an open field
+  // counts as typing in goOnline.
+  $("#manual").open = false;
   for (const v of views) v.hidden = v.id !== id;
   $("#bar").hidden = id === "view-login";
   $("#listbar").hidden = id === "view-login" || !state.lists || state.lists.length === 0;
@@ -2396,7 +2399,6 @@ function showScan() {
   takeFlash($("#scan-message"));
   $("#add-by-hand").hidden = !canEdit();
   $("#manual-form").reset();
-  $("#manual").open = false;
   $("#bulk-switch").hidden = !canEdit();
   bulk.pending = null;
   renderBulk();

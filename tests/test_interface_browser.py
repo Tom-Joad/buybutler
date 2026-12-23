@@ -165,6 +165,19 @@ def test_back_online_keeps_a_barcode_being_typed(page, api):  # noqa: F811
     assert page.evaluate("document.activeElement.name") == "barcode"
 
 
+def test_back_online_loads_a_page_that_failed_after_the_barcode_field(page, api):  # noqa: F811
+    page.route("**/api/**", lambda route: route.abort())
+    page.reload()
+    page.wait_for_function("() => state.offline")
+    visit(page, "#/scan", "#view-scan")
+    page.click("#manual summary")
+    page.evaluate("location.hash = '#/manage'")
+    page.wait_for_function("() => document.querySelector('#scan-message').textContent")
+    page.unroute("**/api/**")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_selector("#view-manage")
+
+
 def test_back_online_loads_the_page_afresh(page, api):  # noqa: F811
     page.route("**/api/**", lambda route: route.abort())
     page.reload()
