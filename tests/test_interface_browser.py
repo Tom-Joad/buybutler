@@ -150,6 +150,21 @@ def test_back_online_keeps_an_open_form(page, api, event):  # noqa: F811
     assert [p["name"] for p in products(api)] == ["Oat milk"]
 
 
+def test_back_online_keeps_a_barcode_being_typed(page, api):  # noqa: F811
+    page.route("**/api/**", lambda route: route.abort())
+    page.reload()
+    page.wait_for_function("() => state.offline")
+    visit(page, "#/scan", "#view-scan")
+    page.click("#manual summary")
+    page.keyboard.type("40063813")
+    page.unroute("**/api/**")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("() => !state.offline && document.querySelector('#offline-bar').hidden")
+    page.wait_for_timeout(300)
+    assert page.input_value("#manual-form [name=barcode]") == "40063813"
+    assert page.evaluate("document.activeElement.name") == "barcode"
+
+
 def test_back_online_loads_the_page_afresh(page, api):  # noqa: F811
     page.route("**/api/**", lambda route: route.abort())
     page.reload()

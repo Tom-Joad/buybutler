@@ -627,7 +627,8 @@ async function goOnline() {
   await useLanguage(wantedLanguage());
   $("#offline-bar").hidden = true;
   // A form being filled in stays as it is; the next page is loaded afresh.
-  const typing = shop.editing || ["#view-product-form", "#view-rate", "#view-price"].some((id) => !$(id).hidden);
+  const typing = shop.editing || (!$("#view-scan").hidden && $("#manual").open)
+    || ["#view-product-form", "#view-rate", "#view-price"].some((id) => !$(id).hidden);
   if (!typing) route();
   else syncOutbox();
 }

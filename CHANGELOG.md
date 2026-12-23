@@ -6,7 +6,7 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
-## [Unreleased]
+## [1.5.1] - 2026-12-23
 
 ### Changed
 - On the scan page, the field for typing a barcode opens with a tap on "Or type
@@ -686,6 +686,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.5.1]: https://github.com/Tom-Joad/buybutler/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Tom-Joad/buybutler/compare/v1.4.19...v1.5.0
 [1.4.19]: https://github.com/Tom-Joad/buybutler/compare/v1.4.18...v1.4.19
 [1.4.18]: https://github.com/Tom-Joad/buybutler/compare/v1.4.17...v1.4.18
