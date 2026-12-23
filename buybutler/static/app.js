@@ -627,7 +627,8 @@ async function goOnline() {
   await useLanguage(wantedLanguage());
   $("#offline-bar").hidden = true;
   // A form being filled in stays as it is; the next page is loaded afresh.
-  const typing = shop.editing || ["#view-product-form", "#view-rate", "#view-price"].some((id) => !$(id).hidden);
+  const typing = shop.editing || (!$("#view-scan").hidden && $("#manual").open)
+    || ["#view-product-form", "#view-rate", "#view-price"].some((id) => !$(id).hidden);
   if (!typing) route();
   else syncOutbox();
 }
@@ -804,6 +805,9 @@ function show(id, nav) {
   // key) don't stay in the page once the account is left.
   if (id !== "view-account") forgetSecrets();
   saving.clear();
+  // Also when the scan page only shows an error (see route): an open field
+  // counts as typing in goOnline.
+  $("#manual").open = false;
   for (const v of views) v.hidden = v.id !== id;
   $("#bar").hidden = id === "view-login";
   $("#listbar").hidden = id === "view-login" || !state.lists || state.lists.length === 0;
@@ -2500,6 +2504,16 @@ $("#scan-start").addEventListener("click", () => {
 $("#scan-stop").addEventListener("click", stopCamera);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopCamera();
+});
+
+// Opened here instead of by the browser: iOS shows the keyboard only for a
+// focus() within the tap itself, and "toggle" comes after it.
+$("#manual summary").addEventListener("click", (ev) => {
+  const box = $("#manual");
+  if (box.open) return;
+  ev.preventDefault();
+  box.open = true;
+  $("#manual-form").barcode.focus();
 });
 
 $("#manual-form").addEventListener("submit", async (ev) => {

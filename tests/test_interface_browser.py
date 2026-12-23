@@ -150,6 +150,34 @@ def test_back_online_keeps_an_open_form(page, api, event):  # noqa: F811
     assert [p["name"] for p in products(api)] == ["Oat milk"]
 
 
+def test_back_online_keeps_a_barcode_being_typed(page, api):  # noqa: F811
+    page.route("**/api/**", lambda route: route.abort())
+    page.reload()
+    page.wait_for_function("() => state.offline")
+    visit(page, "#/scan", "#view-scan")
+    page.click("#manual summary")
+    page.keyboard.type("40063813")
+    page.unroute("**/api/**")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("() => !state.offline && document.querySelector('#offline-bar').hidden")
+    page.wait_for_timeout(300)
+    assert page.input_value("#manual-form [name=barcode]") == "40063813"
+    assert page.evaluate("document.activeElement.name") == "barcode"
+
+
+def test_back_online_loads_a_page_that_failed_after_the_barcode_field(page, api):  # noqa: F811
+    page.route("**/api/**", lambda route: route.abort())
+    page.reload()
+    page.wait_for_function("() => state.offline")
+    visit(page, "#/scan", "#view-scan")
+    page.click("#manual summary")
+    page.evaluate("location.hash = '#/manage'")
+    page.wait_for_function("() => document.querySelector('#scan-message').textContent")
+    page.unroute("**/api/**")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_selector("#view-manage")
+
+
 def test_back_online_loads_the_page_afresh(page, api):  # noqa: F811
     page.route("**/api/**", lambda route: route.abort())
     page.reload()
@@ -357,3 +385,25 @@ def test_a_picture_shows_when_the_browsers_storage_is_full(browser, api):  # noq
         return (await picture("/images/products/x.jpg")).text();
     }""", worker) == "jpeg"
     blank.close()
+
+
+def test_the_barcode_field_opens_with_a_tap(page, api):  # noqa: F811
+    field = page.locator("#manual-form [name=barcode]")
+    visit(page, "#/scan", "#view-scan")
+    assert not field.is_visible()
+    page.click("#manual summary")
+    assert field.is_visible()
+    assert page.evaluate("document.activeElement.name") == "barcode"
+    # Closed again on the next visit, and with a second tap.
+    visit(page, "#/shop", "#view-shop")
+    visit(page, "#/scan", "#view-scan")
+    assert not field.is_visible()
+    page.click("#manual summary")
+    page.click("#manual summary")
+    assert not field.is_visible()
+    known = product(api, name="Oat milk", barcode="4006381333931")
+    page.click("#manual summary")
+    field.fill("4006381333931")
+    field.press("Enter")
+    page.wait_for_selector("#view-product")
+    assert page.evaluate("location.hash") == f"#/product/{known['id']}"

@@ -106,13 +106,17 @@
     </div>
     <h2 class="section-title" id="bulk-title" data-i18n="scan.bulk_title" hidden>Added in this round</h2>
     <ul class="history bulk-items" id="bulk-items" hidden></ul>
-    <form id="manual-form" class="inline-form">
-      <label class="field">
-        <span class="label" data-i18n="scan.manual">Or type the barcode</span>
-        <input name="barcode" inputmode="numeric" pattern="[0-9]{8,14}" maxlength="14" placeholder="4000000000000" required>
-      </label>
-      <button class="btn btn--secondary" type="submit" data-i18n="scan.lookup">Look up</button>
-    </form>
+    <!-- Closed until tapped: iOS put the cursor into the open field by itself,
+         and its keyboard covered the page. -->
+    <details id="manual">
+      <summary data-i18n="scan.manual">Or type the barcode</summary>
+      <form id="manual-form" class="inline-form">
+        <div class="field">
+          <input name="barcode" inputmode="numeric" pattern="[0-9]{8,14}" maxlength="14" placeholder="4000000000000" autocomplete="off" aria-label="Or type the barcode" data-i18n-aria-label="scan.manual" required>
+        </div>
+        <button class="btn btn--secondary" type="submit" data-i18n="scan.lookup">Look up</button>
+      </form>
+    </details>
     <p class="message" id="scan-message" role="status"></p>
     <a class="ghost" id="add-by-hand" href="#/new" data-i18n="scan.by_hand">Add a product without barcode →</a>
   </section>
