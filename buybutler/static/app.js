@@ -2395,6 +2395,7 @@ function showScan() {
   takeFlash($("#scan-message"));
   $("#add-by-hand").hidden = !canEdit();
   $("#manual-form").reset();
+  $("#manual").open = false;
   $("#bulk-switch").hidden = !canEdit();
   bulk.pending = null;
   renderBulk();
@@ -2500,6 +2501,16 @@ $("#scan-start").addEventListener("click", () => {
 $("#scan-stop").addEventListener("click", stopCamera);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopCamera();
+});
+
+// Opened here instead of by the browser: iOS shows the keyboard only for a
+// focus() within the tap itself, and "toggle" comes after it.
+$("#manual summary").addEventListener("click", (ev) => {
+  const box = $("#manual");
+  if (box.open) return;
+  ev.preventDefault();
+  box.open = true;
+  $("#manual-form").barcode.focus();
 });
 
 $("#manual-form").addEventListener("submit", async (ev) => {

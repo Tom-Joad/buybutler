@@ -1008,7 +1008,8 @@ input[type="date"] {
   gap: var(--space-10);
 }
 
-.shop-others summary {
+.shop-others summary,
+.scan-manual summary {
   font: var(--text-nav);
   letter-spacing: 0.14em;
   text-transform: uppercase;

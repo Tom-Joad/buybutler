@@ -6,6 +6,13 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Changed
+- On the scan page, the field for typing a barcode opens with a tap on "Or type
+  the barcode". On iPhones the cursor could land in it when the app opened, and
+  the keyboard covered the page.
+
 ## [1.5.0] - 2026-12-22
 
 ### Security

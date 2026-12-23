@@ -357,3 +357,25 @@ def test_a_picture_shows_when_the_browsers_storage_is_full(browser, api):  # noq
         return (await picture("/images/products/x.jpg")).text();
     }""", worker) == "jpeg"
     blank.close()
+
+
+def test_the_barcode_field_opens_with_a_tap(page, api):  # noqa: F811
+    field = page.locator("#manual-form [name=barcode]")
+    visit(page, "#/scan", "#view-scan")
+    assert not field.is_visible()
+    page.click("#manual summary")
+    assert field.is_visible()
+    assert page.evaluate("document.activeElement.name") == "barcode"
+    # Closed again on the next visit, and with a second tap.
+    visit(page, "#/shop", "#view-shop")
+    visit(page, "#/scan", "#view-scan")
+    assert not field.is_visible()
+    page.click("#manual summary")
+    page.click("#manual summary")
+    assert not field.is_visible()
+    known = product(api, name="Oat milk", barcode="4006381333931")
+    page.click("#manual summary")
+    field.fill("4006381333931")
+    field.press("Enter")
+    page.wait_for_selector("#view-product")
+    assert page.evaluate("location.hash") == f"#/product/{known['id']}"
