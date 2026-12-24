@@ -13,7 +13,7 @@ PUID=$(id -u); PGID=$(id -g)
 PASSWORD="smoke test password"
 
 cleanup() {
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker rm -fv "$NAME" >/dev/null 2>&1 || true
     docker run --rm --entrypoint sh -v "$WORK:/w" "$IMAGE" -c 'rm -rf /w/* /w/.[!.]*' >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -33,7 +33,7 @@ wait_healthy() {
 }
 
 start() {
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker rm -fv "$NAME" >/dev/null 2>&1 || true
     docker run -d --name "$NAME" -e PUID="$PUID" -e PGID="$PGID" -e TZ=Europe/Berlin \
         -e BUYBUTLER_OFF_LOOKUP=false -e BUYBUTLER_EXPORT_SECONDS=10 -v "$WORK/config:/config" "$IMAGE" >/dev/null
     wait_healthy
@@ -79,7 +79,7 @@ for bad in "BUYBUTLER_PORT=eighty" "BUYBUTLER_OFF_LOOKUP=maybe" "BUYBUTLER_SESSI
            "BUYBUTLER_EXPORT=sometimes" "BUYBUTLER_EXPORT_SECONDS=5" "BUYBUTLER_TRASH_DAYS=many" \
            "BUYBUTLER_PUBLIC_URL=http://buybutler.example.com"; do
     echo "== $bad stops the container"
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker rm -fv "$NAME" >/dev/null 2>&1 || true
     docker run -d --name "$NAME" -e "$bad" "$IMAGE" >/dev/null
     wait_for_exit || fail "kept running with $bad"
     in_log "ERROR: ${bad%%=*} must be" || fail "no message about ${bad%%=*}"
@@ -181,7 +181,7 @@ wait_healthy
 R=$(http GET /api/products?verdict=all)
 [[ $(status_of "$R") == 200 ]] || fail "session lost after restart: $R"
 grep -q 'Smoke bread' <<<"$R" || fail "product lost after restart"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 start
 R=$(http POST /api/session "{\"username\":\"smoke\",\"password\":\"$PASSWORD\"}")
 [[ $(status_of "$R") == 200 ]] || fail "login failed after re-create"
@@ -190,7 +190,7 @@ grep -q 'Too dry' <<<"$R" || fail "rating lost after re-create"
 grep -q '"amount_cents":249' <<<"$R" || fail "price lost after re-create"
 
 echo "== a changed PUID takes the files over"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 OLD_PUID=$PUID
 PUID=$((OLD_PUID + 1))
 start
@@ -214,7 +214,7 @@ R=$(http DELETE /api/products/2); [[ $(status_of "$R") == 204 ]] || fail "produc
 for _ in $(seq 1 30); do [[ ! -e $COPY ]] && break; sleep 1; done
 [[ ! -e $COPY ]] || fail "deleted product still in the readable copy"
 [[ -n $(find "$WORK/config/trash" -maxdepth 1 -name '2-after-the-puid-change-*' -print -quit) ]] || fail "deleted product not in the trash"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 docker run -d --name "$NAME" -e PUID="$PUID" -e PGID="$PGID" -e BUYBUTLER_OFF_LOOKUP=false -e BUYBUTLER_EXPORT=false \
     -v "$WORK/config:/config" "$IMAGE" >/dev/null
 wait_healthy
