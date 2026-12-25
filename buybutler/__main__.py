@@ -132,6 +132,9 @@ def main(argv: list[str] | None = None) -> int:
     except auth.AuthError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    except auth.Busy:
+        print("ERROR: not enough memory to hash the password, try again later", file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
         return 130
     return 0

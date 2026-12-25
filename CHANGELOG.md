@@ -6,6 +6,22 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [Unreleased]
+
+### Security
+- A login that checked the old password while it was being changed no longer
+  gets a session.
+
+### Fixed
+- A valid access key always works. Before, 20 requests with a wrong key from an
+  address also locked out the good ones there for up to 15 minutes; now only
+  wrong keys get `429`.
+- A full or read-only disk no longer logs anyone out or breaks the pages: a
+  session that can't be extended stays valid until its old expiry, and the
+  log warns.
+- A login while memory runs out answers "try again" instead of "wrong
+  password", and no longer counts towards the lockout.
+
 ## [1.5.1] - 2026-12-23
 
 ### Changed

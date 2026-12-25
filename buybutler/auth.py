@@ -61,7 +61,7 @@ class AuthError(ValueError):
 
 
 class Busy(Exception):
-    """Too many passwords waiting to be hashed; try again in a moment."""
+    """Too many passwords waiting to be hashed, or not enough memory for one; try again in a moment."""
 
 
 def _b64(data: bytes) -> str:
@@ -90,7 +90,13 @@ def _hash_slot() -> Iterator[None]:
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, dklen: int) -> bytes:
     with _hash_slot(), _HASH_LOCK:
-        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+        try:
+            return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=_MAXMEM, dklen=dklen)
+        except (ValueError, MemoryError) as exc:
+            # Out of memory, scrypt raises ValueError: that says nothing
+            # about the password, so it must not count as a wrong one.
+            log.warning("password_hashing_failed", extra={"error": type(exc).__name__})
+            raise Busy from exc
 
 
 def hash_password(password: str) -> str:
@@ -102,13 +108,12 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, stored: str) -> bool:
     try:
         scheme, n, r, p, salt, digest = stored.split("$")
-        if scheme != "scrypt":
-            return False
-        expected = base64.b64decode(digest)
-        actual = _scrypt(password, base64.b64decode(salt), int(n), int(r), int(p), len(expected))
+        expected, salt_bytes, cost = base64.b64decode(digest), base64.b64decode(salt), (int(n), int(r), int(p))
     except (ValueError, TypeError):
-        return False
-    return hmac.compare_digest(actual, expected)
+        return False  # not a hash this code wrote
+    if scheme != "scrypt" or not expected or cost[0] < 2 or cost[0] & (cost[0] - 1) or min(cost) < 1:
+        return False  # scrypt would refuse these with the ValueError it also uses for memory
+    return hmac.compare_digest(_scrypt(password, salt_bytes, *cost, len(expected)), expected)
 
 
 def _weaker(stored: str) -> bool:
@@ -137,7 +142,8 @@ def check_password(password: str) -> str:
     return password
 
 
-def create_user(conn: sqlite3.Connection, username: str, password: str, role: str | None = None) -> User:
+def create_user(conn: sqlite3.Connection, username: str, password: str, role: str | None = None,
+                password_hash: str | None = None) -> User:
     """Add a user. The very first one becomes admin and gets a list "Home";
     later users start without a list and create or are given their own."""
     username = check_username(username)
@@ -152,7 +158,7 @@ def create_user(conn: sqlite3.Connection, username: str, password: str, role: st
     role = "admin" if first else (role or "member")
     user_id = conn.execute(
         "INSERT INTO users (username, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-        (username, hash_password(password), role, stamp, stamp),
+        (username, password_hash or hash_password(password), role, stamp, stamp),
     ).lastrowid
     if first:
         create_list(conn, user_id, "Home")
@@ -172,14 +178,22 @@ def create_list(conn: sqlite3.Connection, owner_id: int, name: str) -> int:
     return list_id
 
 
+def new_hash(password: str) -> str:
+    check_password(password)
+    return hash_password(password)
+
+
 def set_password(conn: sqlite3.Connection, user_id: int, password: str) -> None:
+    store_password(conn, user_id, new_hash(password))
+
+
+def store_password(conn: sqlite3.Connection, user_id: int, password_hash: str) -> None:
     """Change a password, end every session of that user, also a login that
     waits for its second step, and remove their access keys: a key made with
     the old password must not outlast it."""
-    check_password(password)
     conn.execute(
         "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
-        (hash_password(password), db.now(), user_id),
+        (password_hash, db.now(), user_id),
     )
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM auth_challenges WHERE user_id = ?", (user_id,))
@@ -194,11 +208,28 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str, rehash:
     """The user, if the password is right. With `rehash` (the login), a hash
     with weaker parameters is stored again with the current ones. Raises
     Busy when too many passwords wait to be hashed: nothing was checked."""
+    # The hashes hold one slot together; the database write comes after,
+    # so a slot never waits for SQLite's write lock.
     with _hash_slot():
-        return _authenticate(conn, username, password, rehash)
+        checked = _check(conn, username, password, rehash)
+    if checked is None:
+        return None
+    row, new_hash = checked
+    # Written also when the hash stays: it takes the write lock, so a password
+    # change can't slip in before the session or key this password is for, and
+    # it finds no row when the password was changed since the check.
+    if not conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+        (new_hash or row["password_hash"], row["id"], row["password_hash"]),
+    ).rowcount:
+        return None
+    return User(row["id"], row["username"], row["role"], row["language"])
 
 
-def _authenticate(conn: sqlite3.Connection, username: str, password: str, rehash: bool) -> User | None:
+def _check(conn: sqlite3.Connection, username: str, password: str,
+           rehash: bool) -> tuple[sqlite3.Row, str | None] | None:
+    """The user's row and, for a hash to be made again, the new one; or None
+    for a wrong name or password."""
     row = conn.execute(
         "SELECT id, username, role, language, password_hash FROM users WHERE username = ?",
         (username.strip(),),
@@ -211,23 +242,19 @@ def _authenticate(conn: sqlite3.Connection, username: str, password: str, rehash
         if weaker:
             # A weaker hash is checked faster: without this, the time of a
             # wrong password would tell such a user's name from an unknown one.
-            _verify_dummy(password)
+            try:
+                _verify_dummy(password)
+            except Busy:
+                pass  # the password was checked and is wrong: that counts
         return None
-    if rehash and weaker:
-        # The password is known now: store it again with the current
-        # parameters, unless it was changed in the meantime.
-        try:
-            new_hash = hash_password(password)
-        except (MemoryError, ValueError):
-            # Out of memory (scrypt reports it as ValueError): the login
-            # still counts, the next one tries again.
-            log.warning("password_rehash_failed", extra={"user_id": row["id"]})
-        else:
-            conn.execute(
-                "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
-                (new_hash, row["id"], row["password_hash"]),
-            )
-    return User(row["id"], row["username"], row["role"], row["language"])
+    if not (rehash and weaker):
+        return row, None
+    try:
+        return row, hash_password(password)
+    except Busy:
+        # Not enough memory: the login still counts, the next one tries again.
+        log.warning("password_rehash_failed", extra={"user_id": row["id"]})
+        return row, None
 
 
 def _token_hash(token: str) -> str:
@@ -266,16 +293,16 @@ def session_user(conn: sqlite3.Connection, token: str, days: int) -> tuple[User 
         return None, False
     current = datetime.now(timezone.utc)
     if row["expires_at"] < _iso(current):
-        end_session(conn, token)
-        return None, False
+        return None, False  # start_session() clears it away
     user = User(row["id"], row["username"], row["role"], row["language"])
     # A sliding expiry, written at most once an hour to keep reads cheap.
     if row["last_seen_at"] < _iso(current - timedelta(hours=1)):
-        conn.execute(
+        # On a full disk the session stays valid until its old expiry.
+        return user, db.write_aside(
+            conn,
             "UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?",
             (_iso(current), _iso(current + timedelta(days=days)), _token_hash(token)),
         )
-        return user, True
     return user, False
 
 
