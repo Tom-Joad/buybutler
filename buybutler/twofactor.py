@@ -292,8 +292,10 @@ def set_challenge(conn: sqlite3.Connection, token: str, challenge: bytes) -> Non
     )
 
 
-def drop_challenge(conn: sqlite3.Connection, token: str) -> None:
-    conn.execute("DELETE FROM auth_challenges WHERE token_hash = ?", (_token_hash(token),))
+def drop_challenge(conn: sqlite3.Connection, token: str) -> bool:
+    """Whether it was still there: a password change or a parallel answer may
+    have removed it since it was read. The write lock is held from here on."""
+    return conn.execute("DELETE FROM auth_challenges WHERE token_hash = ?", (_token_hash(token),)).rowcount == 1
 
 
 # ---- passkeys ------------------------------------------------------------

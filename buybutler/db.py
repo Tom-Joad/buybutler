@@ -7,11 +7,15 @@ start (lists began as households), so sharing came without moving data.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+log = logging.getLogger("buybutler")
 
 # Each entry moves the schema one version up; PRAGMA user_version records
 # how far a database is. Never edit a released step, append a new one.
@@ -418,6 +422,33 @@ def session(path: Path) -> Iterator[sqlite3.Connection]:
             yield conn
     finally:
         conn.close()
+
+
+# After a write on the side failed, none is tried until then (monotonic).
+_aside_paused_until = 0.0
+ASIDE_PAUSE = 300.0
+
+
+def write_aside(conn: sqlite3.Connection, sql: str, params: tuple) -> bool:
+    """A small write the request can do without, such as moving a session's
+    expiry. On a full or read-only disk it fails alone: the request goes on,
+    and the next try waits a few minutes. Runs in its own transaction, since a
+    full disk often shows only at the commit; call it before the request's
+    own writes. Whether it was written."""
+    global _aside_paused_until
+    if time.monotonic() < _aside_paused_until:
+        return False
+    try:
+        conn.execute(sql, params)
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        conn.rollback()
+        if exc.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return False  # someone else is writing; the disk is fine
+        _aside_paused_until = time.monotonic() + ASIDE_PAUSE
+        log.warning("database_write_failed", extra={"error": str(exc)[:200]})
+        return False
+    return True
 
 
 def backup(path: Path, target: Path) -> None:

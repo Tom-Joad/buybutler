@@ -841,8 +841,8 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
                        rehash: bool = False) -> auth.User | None:
         try:
             return auth.authenticate(conn, username, password, rehash=rehash)
-        except auth.Busy:
-            # Not checked at all: a busy server must not count towards a lockout.
+        except (auth.Busy, sqlite3.OperationalError):
+            # No wrong password: a busy server or a full disk must not lock the account.
             throttle.succeeded(username, client, attempt)
             raise
 
@@ -906,7 +906,8 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
             log.warning("second_factor_failed", extra={"user_id": user.id, "client": client, "method": method})
             raise HTTPException(401, "wrong code")
         throttle.succeeded(user.username, client, attempt)
-        twofactor.drop_challenge(conn, body.ticket)
+        if not twofactor.drop_challenge(conn, body.ticket):
+            raise HTTPException(401, "the login took too long, start again")
         result = log_in(request, response, conn, user, method)
         if method == "recovery_code":
             result["recovery_codes_left"] = twofactor.recovery_left(conn, user.id)
@@ -955,7 +956,9 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
             log.warning("login_throttled", extra={"client": client})
             raise HTTPException(429, "too many failed logins, try again later", headers={"Retry-After": str(wait)})
         # A challenge is answered once, right or wrong.
-        twofactor.drop_challenge(conn, body.ticket)
+        if not twofactor.drop_challenge(conn, body.ticket):
+            throttle.succeeded(name, client, attempt)  # nothing was checked
+            raise HTTPException(401, "the login took too long, start again")
         user_id = twofactor.authenticate(conn, settings.passkey_rp_id, settings.public_url, body.credential,
                                          twofactor.challenge_of(ticket), expected)
         user = user_by_id(conn, user_id) if user_id is not None else None
@@ -986,6 +989,14 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         log.info("language_changed", extra={"user_id": user.id, "language": body.language or "browser"})
         return me(user_by_id(conn, user.id))
 
+    def new_hash(password: str) -> str:
+        """Hashed before confirm_password(), which takes the database's write
+        lock: nobody else could write while the hash is made."""
+        try:
+            return auth.new_hash(password)
+        except auth.AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+
     def confirm_password(request: Request, conn: sqlite3.Connection, user: auth.User, password: str) -> None:
         """The current password, for changes a stolen session must not make.
         The same limit as the login: a session alone must not allow guessing it."""
@@ -1001,11 +1012,9 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
     @app.post("/api/session/password", status_code=204)
     def change_password(body: PasswordChange, user: CurrentUser, request: Request, response: Response,
                         conn: Conn) -> None:
+        password_hash = new_hash(body.new)
         confirm_password(request, conn, user, body.current)
-        try:
-            auth.set_password(conn, user.id, body.new)
-        except auth.AuthError as exc:
-            raise HTTPException(400, str(exc)) from None
+        auth.store_password(conn, user.id, password_hash)
         # Every session ended with the change; this one continues with a new token.
         set_session_cookie(request, response, auth.start_session(conn, user.id, settings.session_days))
         log.info("password_changed", extra={"user_id": user.id})
@@ -1084,7 +1093,9 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         ticket = twofactor.get_challenge(conn, body.ticket, "passkey_register")
         if ticket is None or ticket["user_id"] != user.id:
             raise HTTPException(400, "this took too long, start again")
-        twofactor.drop_challenge(conn, body.ticket)
+        if not twofactor.drop_challenge(conn, body.ticket):
+            # Gone since it was read: a password change ended this session.
+            raise HTTPException(400, "this took too long, start again")
         was_on = twofactor.enabled(conn, user.id)
         try:
             passkey_id = twofactor.register(conn, settings.passkey_rp_id, settings.public_url, user.id,
@@ -1139,17 +1150,18 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
         return {"tokens": tokens.listing(conn, user.id)}
 
     def program_dep(request: Request, conn: Conn) -> tokens.Access:
-        client = client_of(request)
-        wait, attempt = key_throttle.begin(None, client)
-        if attempt is None:
-            raise HTTPException(429, "too many unknown access keys, try again later",
-                                headers={"Retry-After": str(wait)})
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         access = tokens.check(conn, token.strip()) if scheme.lower() == "bearer" else None
         if access is None:
+            # Only wrong keys are slowed down: a key can't be guessed, and one
+            # badly configured program must not lock out the others.
+            client = client_of(request)
+            wait, attempt = key_throttle.begin(None, client)
+            if attempt is None:
+                raise HTTPException(429, "too many unknown access keys, try again later",
+                                    headers={"Retry-After": str(wait)})
             log.warning("token_refused", extra={"client": client})
             raise HTTPException(401, "missing or unknown access key", headers={"WWW-Authenticate": "Bearer"})
-        key_throttle.succeeded(None, client, attempt)
         return access
 
     Program = Annotated[tokens.Access, Depends(program_dep)]
@@ -1311,9 +1323,10 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
     @app.post("/api/users", status_code=201)
     def add_user(body: UserIn, request: Request, user: CurrentUser, conn: Conn) -> dict:
         admin_only(user)
+        password_hash = new_hash(body.password)
         confirm_password(request, conn, user, body.admin_password)
         try:
-            created = auth.create_user(conn, body.username, body.password, body.role)
+            created = auth.create_user(conn, body.username, body.password, body.role, password_hash)
         except auth.AuthError as exc:
             raise HTTPException(400, str(exc)) from None
         log.info("user_created", extra={"user_id": created.id, "role": created.role})
@@ -1339,13 +1352,11 @@ def create_app(settings: config.Settings | None = None, transport: httpx.BaseTra
     def reset_password(user_id: int, body: PasswordSet, request: Request, response: Response, user: CurrentUser,
                        conn: Conn) -> None:
         admin_only(user)
+        password_hash = new_hash(body.password)
         confirm_password(request, conn, user, body.admin_password)
         if conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
             raise HTTPException(404, "user not found")
-        try:
-            auth.set_password(conn, user_id, body.password)
-        except auth.AuthError as exc:
-            raise HTTPException(400, str(exc)) from None
+        auth.store_password(conn, user_id, password_hash)
         if user_id == user.id:
             # Every session of the user ended; this one continues with a new token.
             set_session_cookie(request, response, auth.start_session(conn, user.id, settings.session_days))

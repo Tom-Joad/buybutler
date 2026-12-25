@@ -196,8 +196,9 @@ def test_unknown_keys_are_throttled(logged_in, home):
         assert bad.get("/api/v1/shopping").status_code == 401
     r = bad.get("/api/v1/shopping")
     assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
-    # From the same address, a good key waits too.
-    assert good.get("/api/v1/shopping").status_code == 429
+    # A good key from the same address still gets through.
+    assert good.get("/api/v1/shopping").status_code == 200
+    assert bad.get("/api/v1/shopping").status_code == 429
 
 
 def test_cookie_requests_keep_the_browser_header_check(logged_in, home):

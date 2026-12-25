@@ -319,7 +319,8 @@ needing milk give one line; an empty quantity is filled in, a different one
 gets its own line. An item can carry a `client_id` (16 to 64 letters, digits
 and dashes); the same ID sent again is the same item. Other programs fill a
 list up to 500 items, and a request is taken whole or not at all. After 20
-unknown keys from one address in 15 minutes, that address waits.
+requests with an unknown key from one address in 15 minutes, further ones get
+`429`; valid keys keep working.
 
 ## Offline
 

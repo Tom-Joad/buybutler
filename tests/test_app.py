@@ -291,13 +291,42 @@ def test_a_password_check_takes_one_slot_for_all_its_hashes(client, settings, mo
     assert slots.acquired == 1
 
 
+def little_memory(monkeypatch):
+    """Enough for a hash with the old parameters, not for a current one."""
+    real = auth.hashlib.scrypt
+
+    def scrypt(*args, n, **kwargs):
+        if n > 2**14:
+            raise ValueError("memory limit exceeded")  # how scrypt reports it
+        return real(*args, n=n, **kwargs)
+
+    monkeypatch.setattr(auth.hashlib, "scrypt", scrypt)
+
+
+def test_out_of_memory_is_no_wrong_password(client, monkeypatch):
+    with monkeypatch.context() as m:
+        little_memory(m)
+        for _ in range(7):
+            r = client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H)
+            assert r.status_code == 429 and r.headers["retry-after"] == "1"
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+
+
+def test_out_of_memory_for_the_dummy_hash_still_counts(client, settings, monkeypatch):
+    # The old hash was checked and didn't match: guessing must hit the lockout.
+    stored_hash(settings, old_hash(monkeypatch, PASSWORD))
+    little_memory(monkeypatch)
+    for _ in range(5):
+        r = client.post("/api/session", json={"username": "tj", "password": "wrong password"}, headers=H)
+        assert r.status_code == 401
+    r = client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H)
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 1
+
+
 def test_login_counts_when_the_rehash_fails(client, settings, monkeypatch):
     old = stored_hash(settings, old_hash(monkeypatch, PASSWORD))
 
-    def out_of_memory(password):
-        raise ValueError("memory limit exceeded")  # how scrypt reports it
-
-    monkeypatch.setattr(auth, "hash_password", out_of_memory)
+    little_memory(monkeypatch)
     assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
     assert stored_hash(settings) == old
 
@@ -309,6 +338,77 @@ def test_used_session_renews_the_cookie(logged_in, settings):
     r = logged_in.get("/api/session")
     assert r.status_code == 200
     assert "buybutler_session=" in r.headers["set-cookie"] and "Max-Age=" in r.headers["set-cookie"]
+
+
+def full_disk(monkeypatch):
+    """Every commit that wrote something fails, as on a full disk in WAL mode."""
+    commits = []
+
+    class Full(sqlite3.Connection):
+        def commit(self):
+            if self.in_transaction:
+                commits.append(1)
+                error = sqlite3.OperationalError("database or disk is full")
+                error.sqlite_errorcode = sqlite3.SQLITE_FULL
+                raise error
+
+    real = sqlite3.connect
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *a, **kw: real(*a, factory=Full, **kw))
+    return commits
+
+
+def test_a_full_disk_logs_nobody_out(logged_in, settings, monkeypatch):
+    monkeypatch.setattr(db, "_aside_paused_until", 0.0)
+    age_session(settings)
+    commits = full_disk(monkeypatch)
+    for _ in range(3):
+        r = logged_in.get("/api/session")
+        assert r.status_code == 200 and "set-cookie" not in r.headers
+    assert len(commits) == 1  # not on every request
+
+
+def test_a_read_only_disk_does_not_lock_the_account(client, settings, monkeypatch):
+    client = TestClient(client.app, raise_server_exceptions=False)
+    real = db.connect
+
+    def read_only(path):
+        conn = real(path)
+        conn.execute("PRAGMA query_only = ON")
+        return conn
+
+    with monkeypatch.context() as m:
+        m.setattr(db, "connect", read_only)
+        for _ in range(6):
+            assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 500
+    assert client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H).status_code == 200
+
+
+def test_a_locked_database_pauses_no_writes(settings, monkeypatch):
+    db.migrate(settings.database)
+    monkeypatch.setattr(db, "_aside_paused_until", 0.0)
+    with db.session(settings.database) as writer, db.session(settings.database) as conn:
+        conn.execute("PRAGMA busy_timeout = 10")
+        writer.execute("BEGIN IMMEDIATE")
+        assert not db.write_aside(conn, "DELETE FROM sessions WHERE token_hash = ?", ("x",))
+        writer.rollback()
+        assert db.write_aside(conn, "DELETE FROM sessions WHERE token_hash = ?", ("x",))
+
+
+def test_a_password_change_ends_a_login_under_way(client, settings, monkeypatch):
+    real = auth._check
+
+    def change_after_the_check(conn, *args):
+        checked = real(conn, *args)
+        monkeypatch.setattr(auth, "_check", real)
+        with db.session(settings.database) as other:
+            auth.set_password(other, checked[0]["id"], "another password")
+        return checked
+
+    monkeypatch.setattr(auth, "_check", change_after_the_check)
+    r = client.post("/api/session", json={"username": "tj", "password": PASSWORD}, headers=H)
+    assert r.status_code == 401
+    with db.session(settings.database) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
 
 
 def test_unknown_user_is_like_wrong_password(client):

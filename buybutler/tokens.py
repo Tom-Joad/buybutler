@@ -85,5 +85,5 @@ def check(conn: sqlite3.Connection, token: str) -> Access | None:
     current = datetime.now(timezone.utc)
     hour_ago = (current - timedelta(hours=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     if row["last_used_at"] is None or row["last_used_at"] < hour_ago:
-        conn.execute("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", (db.now(), row["id"]))
+        db.write_aside(conn, "UPDATE api_tokens SET last_used_at = ? WHERE id = ?", (db.now(), row["id"]))
     return Access(row["id"], row["user_id"], row["list_id"], row["list_name"])
