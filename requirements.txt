@@ -1,7 +1,7 @@
 # What Buybutler uses directly.
-fastapi==0.167.0
+fastapi==0.168.3
 httpx==0.29.0
-uvicorn==0.56.0
+uvicorn==0.58.0
 webauthn==3.0.1
 
 # What those pull in, pinned as well, so every build installs the same
@@ -17,7 +17,7 @@ cryptography==51.0.1  # via pyopenssl, webauthn
 h11==0.16.0  # via httpcore, uvicorn
 httpcore==1.0.9  # via httpx
 idna==3.22  # via anyio, httpx
-opentelemetry-api==1.46.1  # via fastapi
+opentelemetry-api==1.46.2  # via fastapi
 pyasn1==0.6.5  # via pyasn1-modules, webauthn
 pyasn1-modules==0.4.2  # via webauthn
 pycparser==3.12  # via cffi
