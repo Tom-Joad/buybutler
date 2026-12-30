@@ -6,6 +6,12 @@ needs action when upgrading (a renamed or removed setting, a changed API for
 scripts, a different folder layout) only comes with a new major version.
 Before 1.0.0, a minor version could need action; its entry says so.
 
+## [1.5.4] - 2026-12-30
+
+### Changed
+- Updated distribution packages, picked up by rebuilding the image:
+  - `musl` 1.2.6-r9
+
 ## [1.5.3] - 2026-12-27
 
 ### Changed
@@ -713,6 +719,7 @@ endpoints (`/api/users…`): they now send `admin_password`.
   `BUYBUTLER_TRUSTED_PROXIES`, `BUYBUTLER_LOG_LEVEL`, `BUYBUTLER_PORT`.
 - Installable on the phone's home screen.
 
+[1.5.4]: https://github.com/Tom-Joad/buybutler/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/Tom-Joad/buybutler/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/Tom-Joad/buybutler/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/Tom-Joad/buybutler/compare/v1.5.0...v1.5.1
