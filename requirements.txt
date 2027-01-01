@@ -1,8 +1,8 @@
 # What Buybutler uses directly.
-fastapi==0.168.3
+fastapi==0.168.4
 httpx==0.29.0
 uvicorn==0.58.0
-webauthn==3.0.1
+webauthn==3.1.0
 
 # What those pull in, pinned as well, so every build installs the same
 # versions and updates arrive as Dependabot pull requests like the rest.
@@ -24,6 +24,6 @@ pycparser==3.12  # via cffi
 pydantic==2.14.4  # via fastapi
 pydantic-core==2.50.5  # via pydantic
 pyopenssl==26.5.1  # via webauthn
-starlette==1.10.0  # via fastapi
+starlette==1.11.2  # via fastapi
 typing-extensions==4.16.0  # via fastapi, pydantic, starlette and others
 typing-inspection==0.4.5  # via fastapi, pydantic
